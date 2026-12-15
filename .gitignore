@@ -1,0 +1,27 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+backend/.env
+frontend/.env
+
+# Local JSON data storage
+backend/data/
+
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Build outputs & logs
+dist/
+frontend/dist/
+*.log
+npm-debug.log*
+
+# OS / Editor / Legacy
+.DS_Store
+Testing
+backend/final_last.js
