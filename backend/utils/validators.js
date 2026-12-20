@@ -124,9 +124,33 @@ function validateSmsPayload(body = {}) {
   };
 }
 
+function validateTranslatePayload(body = {}) {
+  const rawLang = cleanString(body.targetLang || body.lang).toLowerCase();
+  if (!rawLang || !["hi", "hindi", "en", "english"].includes(rawLang)) {
+    return { error: "targetLang must be either 'hi' or 'en'." };
+  }
+  const targetLang = normalizeLanguage(rawLang);
+  if (!Array.isArray(body.texts) || body.texts.length === 0 || body.texts.length > 25) {
+    return { error: "texts must be an array of 1 to 25 strings." };
+  }
+
+  const texts = body.texts.map((item) => cleanString(item));
+  if (texts.some((t) => t.length === 0 || t.length > 4000)) {
+    return { error: "Each text item must be between 1 and 4000 characters." };
+  }
+
+  return {
+    data: {
+      texts,
+      targetLang,
+    },
+  };
+}
+
 module.exports = {
   normalizeLanguage,
   validateAdvisoryPayload,
   validateContactPayload,
   validateSmsPayload,
+  validateTranslatePayload,
 };

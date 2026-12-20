@@ -59,6 +59,7 @@ const recommendationRoutes = require("./routes/recommendationRoutes");
 const advisoryRoutes = require("./routes/advisoryRoutes");
 const contactRoutes = require("./routes/contactRoutes");
 const smsRoutes = require("./routes/smsRoutes");
+const translateRoutes = require("./routes/translateRoutes");
 const { getWeatherDetails } = require("./services/weatherService");
 const { getTestCropRecommendation } = require("./services/geminiService");
 const { createRateLimiter } = require("./utils/rateLimiter");
@@ -235,6 +236,7 @@ app.use("/recommendation", apiLimiter, recommendationRoutes);
 app.use("/advisory", advisoryRoutes);
 app.use("/contact", contactRoutes);
 app.use("/sms", smsRoutes);
+app.use("/translate", translateRoutes);
 
 // Global error handler (sanitized in production)
 app.use((err, req, res, next) => {

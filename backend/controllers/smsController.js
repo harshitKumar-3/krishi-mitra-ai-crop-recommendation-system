@@ -1,7 +1,11 @@
 const crypto = require("crypto");
 const { prependRecord } = require("../utils/jsonStore");
 const { validateSmsPayload } = require("../utils/validators");
-const { getSmsAdvisoryReply } = require("../services/geminiService");
+const {
+  getSmsAdvisoryReply,
+  translateAgriculturalTexts,
+  isTargetLanguageSatisfied,
+} = require("../services/geminiService");
 
 const COLLECTION = "sms";
 
@@ -27,6 +31,21 @@ exports.createSmsRequest = async (req, res) => {
   });
 
   const hasReply = Boolean(aiResult.reply);
+  let questionTranslated = data.question;
+  if (!isTargetLanguageSatisfied(data.question, data.language)) {
+    try {
+      const tr = await translateAgriculturalTexts({
+        texts: [data.question],
+        targetLang: data.language,
+      });
+      if (tr?.results?.[0]?.text && !tr.results[0].languageMismatch) {
+        questionTranslated = tr.results[0].text;
+      }
+    } catch {
+      questionTranslated = data.question;
+    }
+  }
+
   const record = {
     id: crypto.randomUUID(),
     phone: data.phone,
@@ -41,6 +60,17 @@ exports.createSmsRequest = async (req, res) => {
       (data.language === "hi"
         ? "AI उत्तर अभी उपलब्ध नहीं है। आपका प्रश्न सुरक्षित कर लिया गया है।"
         : "AI reply temporarily unavailable. Your query has been saved locally."),
+    translations:
+      hasReply && !aiResult.languageMismatch
+        ? {
+            [data.language]: {
+              question: questionTranslated,
+              response: aiResult.reply,
+              responseLanguage: aiResult.responseLanguage || data.language,
+              languageMismatch: false,
+            },
+          }
+        : {},
     smsGatewayConfigured: gatewayConfigured,
     deliveryStatus: "not_delivered_no_gateway",
     deliveryNote:

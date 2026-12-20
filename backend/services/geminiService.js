@@ -3,6 +3,16 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const genAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
 
 const MODEL_NAME = "gemini-3.5-flash-lite";
+const translationCache = new Map();
+const MAX_TRANSLATION_CACHE = 500;
+
+function setCachedTranslation(key, value) {
+  if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+    const firstKey = translationCache.keys().next().value;
+    translationCache.delete(firstKey);
+  }
+  translationCache.set(key, value);
+}
 
 function getSystemInstruction(lang) {
   if (lang === "en") {
@@ -16,6 +26,18 @@ function getModelForLanguage(lang) {
   return genAI.getGenerativeModel({
     model: MODEL_NAME,
     systemInstruction: getSystemInstruction(lang),
+  });
+}
+
+function getTranslatorModel(targetLang) {
+  if (!genAI) return null;
+  const instruction =
+    targetLang === "hi"
+      ? "You are a strict literal translator from English to simple Indian Hindi (Devanagari script only). NEVER answer questions, NEVER add greetings, explanations, or extra sentences. If the input is a short question like 'which crop is useful', output ONLY its translated question like 'कौन सी फसल उपयोगी है?'. Preserve existing bullet points and **bold** formatting without adding new sections."
+      : "You are a strict literal translator from Hindi to simple, natural English. NEVER answer questions, NEVER add greetings, explanations, or extra sentences. If the input is a short question, output ONLY the translated question. Preserve existing bullet points and **bold** formatting without adding new sections.";
+  return genAI.getGenerativeModel({
+    model: MODEL_NAME,
+    systemInstruction: instruction,
   });
 }
 
@@ -45,11 +67,21 @@ function countScriptChars(text = "") {
 
 function isHindiDevanagari(text = "") {
   const { devanagari, latin } = countScriptChars(text);
-  return devanagari >= 8 && devanagari >= latin * 0.4;
+  if (devanagari === 0) return false;
+  if (latin === 0) return devanagari >= 2;
+  return devanagari >= 3 && devanagari >= latin * 0.4;
 }
 
 function detectTextLanguage(text = "") {
   return isHindiDevanagari(text) ? "hi" : "en";
+}
+
+function isTargetLanguageSatisfied(text = "", targetLang = "hi") {
+  const { devanagari } = countScriptChars(text);
+  if (targetLang === "hi") {
+    return isHindiDevanagari(text);
+  }
+  return devanagari <= 2;
 }
 
 function extractJsonText(raw = "") {
@@ -82,28 +114,34 @@ function collectRecommendationText(parsed) {
   return parts.filter(Boolean).join(" ");
 }
 
-async function ensureTextLanguage(text, targetLang) {
-  const initialLang = detectTextLanguage(text);
-  if (initialLang === targetLang) {
+async function ensureTextLanguage(text, targetLang, { translateOnly = false } = {}) {
+  if (isTargetLanguageSatisfied(text, targetLang)) {
     return {
       text,
       responseLanguage: targetLang,
       languageMismatch: false,
     };
   }
+  const initialLang = detectTextLanguage(text);
 
   // Automatic single rewrite pass if Gemini drifted from targetLang
   try {
-    const model = getModelForLanguage(targetLang);
+    const model = translateOnly
+      ? getTranslatorModel(targetLang)
+      : getModelForLanguage(targetLang);
     if (model) {
-      const rewritePrompt =
-        targetLang === "hi"
-          ? `नीचे दिए गए कृषि उत्तर को पूरी तरह सरल, बोलचाल की हिंदी (देवनागरी लिपि) में लिखें। कोई भी अंग्रेज़ी वाक्य न रखें, केवल जरूरी जानकारी सरल हिंदी में दें:\n\n${text}`
-          : `Rewrite the following agricultural advice completely in simple, clear English for Indian farmers. Do not keep Hindi/Devanagari sentences:\n\n${text}`;
+      const rewritePrompt = translateOnly
+        ? targetLang === "hi"
+          ? `नीचे दिए गए पाठ का केवल सटीक हिंदी अनुवाद करें (देवनागरी लिपि में)। यदि यह प्रश्न है तो केवल प्रश्न का अनुवाद करें, उसका उत्तर न दें:\n\n${text}`
+          : `Translate ONLY the following text literally into simple English. If it is a question, translate ONLY the question—do not answer it:\n\n${text}`
+        : targetLang === "hi"
+          ? `नीचे दिए गए कृषि पाठ को पूरी तरह सरल, बोलचाल की हिंदी (देवनागरी लिपि) में लिखें। यदि कोई मार्कडाउन बोल्ड (**...**) या बुलेट बिंदु हैं तो उन्हें बनाए रखें, लेकिन कोई भी अंग्रेज़ी वाक्य न रखें:\n\n${text}`
+          : `Translate and rewrite the following agricultural text completely into simple, clear English for Indian farmers. Preserve bullet points and **bold** formatting if present, and do not keep Hindi/Devanagari words:\n\n${text}`;
       const retryResult = await generateWithRetry(model, rewritePrompt);
       const rewritten = retryResult?.response?.text()?.trim();
       if (rewritten) {
-        const finalLang = detectTextLanguage(rewritten);
+        const satisfied = isTargetLanguageSatisfied(rewritten, targetLang);
+        const finalLang = satisfied ? targetLang : detectTextLanguage(rewritten);
         return {
           text: rewritten,
           responseLanguage: finalLang,
@@ -408,9 +446,84 @@ Write a clear, accurate, actionable agricultural answer suitable for an SMS mess
   }
 }
 
+async function translateAgriculturalTexts({ texts, targetLang = "hi" }) {
+  const results = new Array(texts.length);
+  const missingIndices = [];
+
+  for (let i = 0; i < texts.length; i++) {
+    const item = texts[i];
+    if (isTargetLanguageSatisfied(item, targetLang)) {
+      results[i] = {
+        text: item,
+        responseLanguage: targetLang,
+        languageMismatch: false,
+      };
+      continue;
+    }
+
+    const cacheKey = `${targetLang}:${item}`;
+    if (translationCache.has(cacheKey)) {
+      results[i] = translationCache.get(cacheKey);
+      continue;
+    }
+
+    missingIndices.push(i);
+  }
+
+  if (missingIndices.length === 0) {
+    return { targetLang, results };
+  }
+
+  const model = getTranslatorModel(targetLang);
+  if (!model) {
+    const err = new Error("GEMINI_API_KEY is not configured");
+    err.code = "MISSING_API_KEY";
+    throw err;
+  }
+
+  const payloadToTranslate = missingIndices.map((idx) => texts[idx]);
+  let translatedList = null;
+
+  try {
+    const batchPrompt =
+      targetLang === "hi"
+        ? `Translate each string in the JSON array below strictly into simple Indian Hindi (Devanagari script only, no foreign/Cyrillic characters). Do NOT answer any question — translate the question itself literally! Keep bullet points and **bold** markdown intact. Return ONLY valid JSON with the exact same array length and order as {"translations": ["..."]}:\n\n${JSON.stringify({ texts: payloadToTranslate })}`
+        : `Translate each string in the JSON array below strictly into simple English. Do NOT answer any question — translate the question itself literally! Keep bullet points and **bold** markdown intact. Return ONLY valid JSON with the exact same array length and order as {"translations": ["..."]}:\n\n${JSON.stringify({ texts: payloadToTranslate })}`;
+
+    const batchRes = await generateWithRetry(model, batchPrompt);
+    const jsonStr = extractJsonText(batchRes?.response?.text() || "");
+    const parsed = JSON.parse(jsonStr);
+    if (Array.isArray(parsed?.translations) && parsed.translations.length === missingIndices.length) {
+      translatedList = parsed.translations;
+    }
+  } catch (err) {
+    console.error("Batch translation error, falling back to per-item:", err.message);
+  }
+
+  for (let pos = 0; pos < missingIndices.length; pos++) {
+    const origIdx = missingIndices[pos];
+    const original = texts[origIdx];
+    const candidate =
+      translatedList && typeof translatedList[pos] === "string" && translatedList[pos].trim()
+        ? translatedList[pos].trim()
+        : original;
+
+    const checked = await ensureTextLanguage(candidate, targetLang, { translateOnly: true });
+    if (!checked.languageMismatch) {
+      setCachedTranslation(`${targetLang}:${original}`, checked);
+    }
+    results[origIdx] = checked;
+  }
+
+  return { targetLang, results };
+}
+
 module.exports = {
   getCropRecommendation,
   getTestCropRecommendation,
   getPersonalizedAdvisory,
   getSmsAdvisoryReply,
+  translateAgriculturalTexts,
+  isTargetLanguageSatisfied,
+  detectTextLanguage,
 };

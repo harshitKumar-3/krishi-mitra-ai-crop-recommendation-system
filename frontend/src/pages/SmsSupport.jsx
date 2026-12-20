@@ -1,5 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useLanguage } from "../context/languageUtils";
+import FormattedAiText from "../components/FormattedAiText";
+import {
+  detectTextLanguage,
+  satisfiesTargetLanguage,
+} from "../utils/languageDetect";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const STORAGE_KEY = "smsRequests";
@@ -24,6 +29,22 @@ export default function SMSSupport() {
   const [question, setQuestion] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [failedTranslationKeys, setFailedTranslationKeys] = useState({});
+
+  const pendingRecords = useMemo(() => {
+    return requests.filter((req) => {
+      if (!req?.id) return false;
+      if (req.translations?.[lang]) return false;
+      if (failedTranslationKeys[`${req.id}:${lang}`]) return false;
+      const qNeeds =
+        Boolean(req.question) && !satisfiesTargetLanguage(req.question, lang);
+      const rNeeds =
+        Boolean(req.response) && !satisfiesTargetLanguage(req.response, lang);
+      return qNeeds || rNeeds;
+    });
+  }, [requests, lang, failedTranslationKeys]);
+
+  const isTranslatingHistory = pendingRecords.length > 0;
 
   useEffect(() => {
     try {
@@ -53,6 +74,139 @@ export default function SMSSupport() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!pendingRecords.length) return;
+
+    const items = [];
+    const selectedRecordIds = new Set();
+
+    for (const req of pendingRecords) {
+      const qNeeds =
+        Boolean(req.question) && !satisfiesTargetLanguage(req.question, lang);
+      const rNeeds =
+        Boolean(req.response) && !satisfiesTargetLanguage(req.response, lang);
+      const neededCount = (qNeeds ? 1 : 0) + (rNeeds ? 1 : 0);
+
+      if (items.length + neededCount > 24 && selectedRecordIds.size > 0) {
+        break;
+      }
+
+      selectedRecordIds.add(req.id);
+      if (qNeeds) {
+        items.push({ id: req.id, field: "question", text: req.question });
+      }
+      if (rNeeds) {
+        items.push({ id: req.id, field: "response", text: req.response });
+      }
+    }
+
+    if (!items.length) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    fetch(`${API_BASE}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        texts: items.map((item) => item.text),
+        targetLang: lang,
+      }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const text = await res.text();
+        const data = text ? JSON.parse(text) : {};
+        if (!res.ok) {
+          throw new Error(data.error || "Translation failed.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        const results = Array.isArray(data?.results) ? data.results : [];
+        const updatesById = new Map();
+
+        items.forEach((item, idx) => {
+          const translated = results[idx];
+          if (!updatesById.has(item.id)) {
+            updatesById.set(item.id, {});
+          }
+          if (translated?.text) {
+            updatesById.get(item.id)[item.field] = translated;
+          }
+        });
+
+        const failedIds = [];
+        setRequests((prev) =>
+          prev.map((req) => {
+            if (!selectedRecordIds.has(req.id)) return req;
+            const upd = updatesById.get(req.id) || {};
+            const qEntry = upd.question;
+            const rEntry = upd.response;
+
+            const qOk =
+              !req.question ||
+              satisfiesTargetLanguage(req.question, lang) ||
+              (qEntry?.text && !qEntry.languageMismatch);
+            const rOk =
+              !req.response ||
+              satisfiesTargetLanguage(req.response, lang) ||
+              (rEntry?.text && !rEntry.languageMismatch);
+
+            if (!qOk || !rOk) {
+              failedIds.push(`${req.id}:${lang}`);
+            }
+
+            const nextQuestion = qEntry?.text || req.question;
+            const nextResponse = rEntry?.text || req.response;
+            const nextResponseLang = nextResponse
+              ? rEntry?.responseLanguage || detectTextLanguage(nextResponse)
+              : null;
+
+            return {
+              ...req,
+              translations: {
+                ...(req.translations || {}),
+                [lang]: {
+                  question: nextQuestion,
+                  response: nextResponse,
+                  responseLanguage: nextResponseLang,
+                  languageMismatch: !rOk,
+                },
+              },
+            };
+          })
+        );
+
+        if (failedIds.length) {
+          setFailedTranslationKeys((prev) => {
+            const next = { ...prev };
+            failedIds.forEach((k) => {
+              next[k] = true;
+            });
+            return next;
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err?.name !== "AbortError") {
+          setFailedTranslationKeys((prev) => {
+            const next = { ...prev };
+            selectedRecordIds.forEach((id) => {
+              next[`${id}:${lang}`] = true;
+            });
+            return prev === next ? prev : next;
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [pendingRecords, lang]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -220,11 +374,20 @@ export default function SMSSupport() {
 
           {/* Right Side: History (Current Browser Only) */}
           <div className="lg:col-span-7 bg-white shadow-md rounded-2xl border border-green-100 p-6 sm:p-8">
-            <h2 className="text-xl font-bold text-green-900 mb-4">
-              {isHindi
-                ? "आपके पूछे गए सवाल (इस ब्राउज़र का इतिहास)"
-                : "Your Processed Requests"}
-            </h2>
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
+              <h2 className="text-xl font-bold text-green-900">
+                {isHindi
+                  ? "आपके पूछे गए सवाल (इस ब्राउज़र का इतिहास)"
+                  : "Your Processed Requests"}
+              </h2>
+              {isTranslatingHistory && (
+                <span className="text-xs font-medium text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-full animate-pulse">
+                  {isHindi
+                    ? "इतिहास का हिंदी अनुवाद हो रहा है..."
+                    : "Translating history to English..."}
+                </span>
+              )}
+            </div>
 
             {requests.length === 0 ? (
               <p className="text-gray-500 py-8 text-center">
@@ -234,100 +397,121 @@ export default function SMSSupport() {
               </p>
             ) : (
               <div className="space-y-4">
-                {requests.map((req) => (
-                  <div
-                    key={req.id}
-                    className={`border rounded-xl p-5 space-y-2 ${
-                      req.status === "completed"
-                        ? "border-green-200 bg-green-50/60"
-                        : "border-orange-300 bg-orange-50/60"
-                    }`}
-                  >
-                    {/* Request Processing Status vs Actual SMS Delivery Status */}
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {req.status === "completed" ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-green-100 text-green-800 px-2.5 py-1 rounded-full">
-                            <img src="/gre.webp" alt="Processed" className="w-4 h-4" />
-                            {isHindi ? "AI उत्तर तैयार" : "AI Query Processed"}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">
-                            <img
-                              src="/orange.png"
-                              alt="Pending"
-                              className="w-4 h-4 animate-spin"
-                            />
-                            {isHindi ? "प्रतीक्षा में" : "Pending"}
-                          </span>
-                        )}
+                {requests.map((req) => {
+                  const cachedTranslation = req.translations?.[lang];
+                  const displayedQuestion =
+                    cachedTranslation?.question || req.question;
+                  const displayedResponse =
+                    cachedTranslation?.response || req.response;
+                  const displayedResponseLang =
+                    cachedTranslation?.responseLanguage ||
+                    (displayedResponse
+                      ? detectTextLanguage(displayedResponse)
+                      : req.responseLanguage || lang);
+                  const displayedMismatch = cachedTranslation
+                    ? Boolean(cachedTranslation.languageMismatch)
+                    : Boolean(
+                        displayedResponse &&
+                          !satisfiesTargetLanguage(displayedResponse, lang)
+                      );
 
-                        <span
-                          className={`inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-full ${
-                            req.smsGatewayConfigured
-                              ? "bg-blue-100 text-blue-800"
-                              : "bg-amber-100 text-amber-900 border border-amber-300"
-                          }`}
-                        >
-                          {req.smsGatewayConfigured
-                            ? isHindi
-                              ? "SMS भेजा गया"
-                              : "SMS Delivered"
-                            : isHindi
-                              ? "SMS नहीं भेजा गया (गेटवे उपलब्ध नहीं)"
-                              : "SMS Not Delivered (No Gateway)"}
+                  return (
+                    <div
+                      key={req.id}
+                      className={`border rounded-xl p-5 space-y-2 ${
+                        req.status === "completed"
+                          ? "border-green-200 bg-green-50/60"
+                          : "border-orange-300 bg-orange-50/60"
+                      }`}
+                    >
+                      {/* Request Processing Status vs Actual SMS Delivery Status */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {req.status === "completed" ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-green-100 text-green-800 px-2.5 py-1 rounded-full">
+                              <img src="/gre.webp" alt="Processed" className="w-4 h-4" />
+                              {isHindi ? "AI उत्तर तैयार" : "AI Query Processed"}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">
+                              <img
+                                src="/orange.png"
+                                alt="Pending"
+                                className="w-4 h-4 animate-spin"
+                              />
+                              {isHindi ? "प्रतीक्षा में" : "Pending"}
+                            </span>
+                          )}
+
+                          <span
+                            className={`inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-full ${
+                              req.smsGatewayConfigured
+                                ? "bg-blue-100 text-blue-800"
+                                : "bg-amber-100 text-amber-900 border border-amber-300"
+                            }`}
+                          >
+                            {req.smsGatewayConfigured
+                              ? isHindi
+                                ? "SMS भेजा गया"
+                                : "SMS Delivered"
+                              : isHindi
+                                ? "SMS नहीं भेजा गया (गेटवे उपलब्ध नहीं)"
+                                : "SMS Not Delivered (No Gateway)"}
+                          </span>
+                        </div>
+
+                        <span className="text-xs text-gray-500">
+                          {req.createdAt
+                            ? new Date(req.createdAt).toLocaleString(
+                                isHindi ? "hi-IN" : "en-IN"
+                              )
+                            : ""}
                         </span>
                       </div>
 
-                      <span className="text-xs text-gray-500">
-                        {req.createdAt
-                          ? new Date(req.createdAt).toLocaleString(
-                              isHindi ? "hi-IN" : "en-IN"
-                            )
-                          : ""}
-                      </span>
-                    </div>
-
-                    <div className="text-sm text-gray-800 space-y-1 pt-1">
-                      <p>
-                        <strong>{isHindi ? "फ़ोन:" : "Phone:"}</strong> {req.phone}
-                      </p>
-                      <p>
-                        <strong>{isHindi ? "स्थान:" : "Location:"}</strong>{" "}
-                        {req.location}
-                      </p>
-                      <p>
-                        <strong>{isHindi ? "प्रश्न:" : "Query:"}</strong>{" "}
-                        {req.question}
-                      </p>
-                    </div>
-
-                    {req.response && (
-                      <div className="mt-2 bg-white border border-green-200 rounded-lg p-3 text-sm text-green-900 space-y-1">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <strong>{isHindi ? "AI उत्तर:" : "AI Reply:"}</strong>
-                          <span
-                            className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                              req.languageMismatch
-                                ? "bg-amber-100 text-amber-900"
-                                : "bg-gray-100 text-gray-700"
-                            }`}
-                          >
-                            {(req.responseLanguage ||
-                              (/[\u0900-\u097F]/.test(req.response) ? "hi" : "en")) === "hi"
-                              ? isHindi
-                                ? "भाषा: हिंदी"
-                                : "Language: Hindi"
-                              : isHindi
-                                ? "भाषा: अंग्रेज़ी"
-                                : "Language: English"}
-                          </span>
-                        </div>
-                        <p>{req.response}</p>
+                      <div className="text-sm text-gray-800 space-y-1 pt-1">
+                        <p>
+                          <strong>{isHindi ? "फ़ोन:" : "Phone:"}</strong> {req.phone}
+                        </p>
+                        <p>
+                          <strong>{isHindi ? "स्थान:" : "Location:"}</strong>{" "}
+                          {req.location}
+                        </p>
+                        <p>
+                          <strong>{isHindi ? "प्रश्न:" : "Query:"}</strong>{" "}
+                          {displayedQuestion}
+                        </p>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {displayedResponse && (
+                        <div className="mt-2 bg-white border border-green-200 rounded-lg p-3 text-sm text-green-900 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <strong>{isHindi ? "AI उत्तर:" : "AI Reply:"}</strong>
+                            <span
+                              className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                                displayedMismatch
+                                  ? "bg-amber-100 text-amber-900"
+                                  : "bg-gray-100 text-gray-700"
+                              }`}
+                            >
+                              {displayedResponseLang === "hi"
+                                ? isHindi
+                                  ? "भाषा: हिंदी"
+                                  : "Language: Hindi"
+                                : isHindi
+                                  ? "भाषा: अंग्रेज़ी"
+                                  : "Language: English"}
+                            </span>
+                          </div>
+                          <FormattedAiText
+                            text={displayedResponse}
+                            className="text-sm text-green-950"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

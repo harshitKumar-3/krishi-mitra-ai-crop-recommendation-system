@@ -1,5 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useLanguage } from "../context/languageUtils";
+import FormattedAiText from "../components/FormattedAiText";
+import {
+  detectTextLanguage,
+  satisfiesTargetLanguage,
+} from "../utils/languageDetect";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
@@ -43,6 +48,8 @@ export default function Advisory() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [savedAdvisory, setSavedAdvisory] = useState(null);
+  const [adviceTranslations, setAdviceTranslations] = useState({});
+  const [failedTranslationKeys, setFailedTranslationKeys] = useState({});
 
   const handleAddCrop = () => {
     if (selectedCrop && !previousCrops.includes(selectedCrop)) {
@@ -72,7 +79,64 @@ export default function Advisory() {
     setInputsUsed([]);
     setError(null);
     setSavedAdvisory(null);
+    setAdviceTranslations({});
+    setFailedTranslationKeys({});
   };
+
+  useEffect(() => {
+    if (!savedAdvisory?.aiAdvice) return;
+    const key = `${savedAdvisory.id}:${lang}`;
+    if (adviceTranslations[key] || failedTranslationKeys[key]) return;
+    if (satisfiesTargetLanguage(savedAdvisory.aiAdvice, lang)) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    fetch(`${API_BASE}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        texts: [savedAdvisory.aiAdvice],
+        targetLang: lang,
+      }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const text = await res.text();
+        const data = text ? JSON.parse(text) : {};
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to translate advisory.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        const translated = data?.results?.[0];
+        if (translated?.text) {
+          setAdviceTranslations((prev) => ({
+            ...prev,
+            [key]: {
+              text: translated.text,
+              responseLanguage:
+                translated.responseLanguage || detectTextLanguage(translated.text),
+              languageMismatch: Boolean(translated.languageMismatch),
+            },
+          }));
+        } else {
+          setFailedTranslationKeys((prev) => ({ ...prev, [key]: true }));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err?.name !== "AbortError") {
+          setFailedTranslationKeys((prev) => ({ ...prev, [key]: true }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [savedAdvisory, lang, adviceTranslations, failedTranslationKeys]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -117,6 +181,20 @@ export default function Advisory() {
       }
 
       setSavedAdvisory(data.advisory);
+      if (data.advisory?.aiAdvice) {
+        const initialLang =
+          data.advisory.responseLanguage ||
+          detectTextLanguage(data.advisory.aiAdvice) ||
+          lang;
+        setAdviceTranslations({
+          [`${data.advisory.id}:${initialLang}`]: {
+            text: data.advisory.aiAdvice,
+            responseLanguage: initialLang,
+            languageMismatch: Boolean(data.advisory.languageMismatch),
+          },
+        });
+        setFailedTranslationKeys({});
+      }
     } catch (err) {
       setError(
         err.message ||
@@ -130,6 +208,29 @@ export default function Advisory() {
   };
 
   if (savedAdvisory) {
+    const activeKey = `${savedAdvisory.id}:${lang}`;
+    const cachedAdvice = adviceTranslations[activeKey];
+    const originalAdviceLang =
+      savedAdvisory.responseLanguage ||
+      detectTextLanguage(savedAdvisory.aiAdvice) ||
+      lang;
+    const displayedAdviceText = cachedAdvice?.text || savedAdvisory.aiAdvice;
+    const displayedAdviceLang = cachedAdvice
+      ? cachedAdvice.responseLanguage
+      : originalAdviceLang;
+    const displayedMismatch = cachedAdvice
+      ? Boolean(cachedAdvice.languageMismatch)
+      : Boolean(
+          savedAdvisory.aiAdvice &&
+            !satisfiesTargetLanguage(savedAdvisory.aiAdvice, lang)
+        );
+    const isTranslatingAdvice = Boolean(
+      savedAdvisory.aiAdvice &&
+        !cachedAdvice &&
+        !failedTranslationKeys[activeKey] &&
+        !satisfiesTargetLanguage(savedAdvisory.aiAdvice, lang)
+    );
+
     return (
       <div className="min-h-screen bg-green-50 pt-28 pb-14 px-4 sm:px-6">
         <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl border border-green-100 p-6 sm:p-10 space-y-6">
@@ -189,15 +290,15 @@ export default function Advisory() {
                     ? "आपके खेत के लिए व्यक्तिगत AI सलाह"
                     : "Personalized AI Agricultural Advice"}
                 </h3>
-                {savedAdvisory.responseLanguage && (
+                {displayedAdviceLang && (
                   <span
                     className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-                      savedAdvisory.languageMismatch
+                      displayedMismatch
                         ? "bg-amber-100 text-amber-900"
                         : "bg-green-100 text-green-800"
                     }`}
                   >
-                    {savedAdvisory.responseLanguage === "hi"
+                    {displayedAdviceLang === "hi"
                       ? isHindi
                         ? "भाषा: हिंदी"
                         : "Language: Hindi"
@@ -207,9 +308,17 @@ export default function Advisory() {
                   </span>
                 )}
               </div>
-              <p className="text-gray-800 whitespace-pre-line text-sm sm:text-base leading-relaxed">
-                {savedAdvisory.aiAdvice}
-              </p>
+              {isTranslatingAdvice && (
+                <p className="text-xs font-medium text-green-700 mb-2 animate-pulse">
+                  {isHindi
+                    ? "हिंदी में अनुवाद हो रहा है..."
+                    : "Translating advice to English..."}
+                </p>
+              )}
+              <FormattedAiText
+                text={displayedAdviceText}
+                className="text-sm sm:text-base"
+              />
             </div>
           ) : (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center text-sm text-amber-900">
