@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useLanguage } from "../context/languageUtils";
 import FormattedAiText from "../components/FormattedAiText";
+import PhoneNumberInput from "../components/PhoneNumberInput";
 import {
   detectTextLanguage,
   satisfiesTargetLanguage,
 } from "../utils/languageDetect";
+import {
+  validatePhoneInput,
+  getPhoneErrorMessage,
+} from "../utils/phoneValidation";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const STORAGE_KEY = "smsRequests";
@@ -25,11 +30,17 @@ export default function SMSSupport() {
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
 
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState("IN");
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [location, setLocation] = useState("");
   const [question, setQuestion] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [failedTranslationKeys, setFailedTranslationKeys] = useState({});
+
+  const phoneCheck = validatePhoneInput(phone, phoneCountry, { required: true });
+  const isPhoneInvalid =
+    (phone.trim().length > 0 || phoneTouched) && !phoneCheck.isValid;
 
   const pendingRecords = useMemo(() => {
     return requests.filter((req) => {
@@ -210,6 +221,12 @@ export default function SMSSupport() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setPhoneTouched(true);
+    if (!phoneCheck.isValid) {
+      setError(getPhoneErrorMessage(phoneCheck.errorCode, isHindi));
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -217,7 +234,13 @@ export default function SMSSupport() {
       const res = await fetch(`${API_BASE}/sms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, location, question, lang }),
+        body: JSON.stringify({
+          phone: phoneCheck.normalized,
+          phoneCountry,
+          location,
+          question,
+          lang,
+        }),
       });
 
       const text = await res.text();
@@ -247,6 +270,8 @@ export default function SMSSupport() {
       }
 
       setPhone("");
+      setPhoneCountry("IN");
+      setPhoneTouched(false);
       setLocation("");
       setQuestion("");
     } catch (err) {
@@ -306,19 +331,24 @@ export default function SMSSupport() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block mb-1.5 text-sm font-medium text-gray-700">
-                  {isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
-                </label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 XXXXX XXXXX"
-                  required
-                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full focus:ring-2 focus:ring-green-500 focus:outline-none"
-                />
-              </div>
+              <PhoneNumberInput
+                id="sms-phone"
+                label={isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
+                countryCode={phoneCountry}
+                onCountryChange={(nextCountry) => {
+                  setPhoneCountry(nextCountry);
+                  setError(null);
+                }}
+                value={phone}
+                onChange={(nextVal) => {
+                  setPhone(nextVal);
+                  setError(null);
+                }}
+                onBlur={() => setPhoneTouched(true)}
+                required={true}
+                isHindi={isHindi}
+                showError={phoneTouched}
+              />
 
               <div>
                 <label className="block mb-1.5 text-sm font-medium text-gray-700">
@@ -358,7 +388,7 @@ export default function SMSSupport() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || isPhoneInvalid}
                 className="w-full bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white py-3 rounded-xl text-base font-semibold transition"
               >
                 {submitting

@@ -1,5 +1,10 @@
 import React, { useState } from "react";
 import { useLanguage } from "../context/languageUtils";
+import PhoneNumberInput from "../components/PhoneNumberInput";
+import {
+  validatePhoneInput,
+  getPhoneErrorMessage,
+} from "../utils/phoneValidation";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
@@ -9,14 +14,25 @@ export default function Contact() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState("IN");
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [message, setMessage] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [savedResult, setSavedResult] = useState(null);
 
+  const phoneCheck = validatePhoneInput(phone, phoneCountry, { required: false });
+  const isPhoneInvalid = phone.trim().length > 0 && !phoneCheck.isValid;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setPhoneTouched(true);
+    if (!phoneCheck.isValid) {
+      setError(getPhoneErrorMessage(phoneCheck.errorCode, isHindi));
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -24,7 +40,13 @@ export default function Contact() {
       const res = await fetch(`${API_BASE}/contact`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, phone, message }),
+        body: JSON.stringify({
+          name,
+          email,
+          phone: phoneCheck.normalized,
+          phoneCountry: phoneCheck.normalized ? phoneCountry : undefined,
+          message,
+        }),
       });
 
       const text = await res.text();
@@ -52,6 +74,8 @@ export default function Contact() {
       setName("");
       setEmail("");
       setPhone("");
+      setPhoneCountry("IN");
+      setPhoneTouched(false);
       setMessage("");
     } catch (err) {
       setError(
@@ -154,18 +178,24 @@ export default function Contact() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                    {isHindi ? "फ़ोन नंबर" : "Phone"}
-                  </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    placeholder="+91 XXXXX XXXXX"
-                  />
-                </div>
+                <PhoneNumberInput
+                  id="contact-phone"
+                  label={isHindi ? "फ़ोन नंबर" : "Phone"}
+                  countryCode={phoneCountry}
+                  onCountryChange={(nextCountry) => {
+                    setPhoneCountry(nextCountry);
+                    setError(null);
+                  }}
+                  value={phone}
+                  onChange={(nextVal) => {
+                    setPhone(nextVal);
+                    setError(null);
+                  }}
+                  onBlur={() => setPhoneTouched(true)}
+                  required={false}
+                  isHindi={isHindi}
+                  showError={phoneTouched}
+                />
               </div>
 
               <div>
@@ -200,7 +230,7 @@ export default function Contact() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || isPhoneInvalid}
                 className="w-full bg-green-700 text-white py-3 rounded-xl font-semibold hover:bg-green-800 disabled:opacity-60 transition"
               >
                 {submitting

@@ -1,3 +1,9 @@
+const {
+  parsePhoneNumberFromString,
+  getCountryCallingCode,
+  isSupportedCountry,
+} = require("libphonenumber-js");
+
 function cleanString(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -6,11 +12,107 @@ function normalizeLanguage(lang) {
   return cleanString(lang).toLowerCase() === "en" ? "en" : "hi";
 }
 
-function isValidPhone(phone) {
-  const cleaned = cleanString(phone);
-  if (!cleaned || cleaned.length > 25) return false;
-  const digits = cleaned.replace(/[\s\-()]/g, "");
-  return /^\+?\d{7,15}$/.test(digits);
+function isAllowedPhoneCharacters(value) {
+  return /^\+?[\d\s\-()]+$/.test(value) && value.indexOf("+", 1) === -1;
+}
+
+function validateAndNormalizePhone(rawPhone, rawCountry) {
+  const cleaned = cleanString(rawPhone);
+  const explicitCountry = cleanString(rawCountry).toUpperCase();
+
+  if (!cleaned || cleaned.length > 25 || !isAllowedPhoneCharacters(cleaned)) {
+    const isIndiaTarget = !explicitCountry || explicitCountry === "IN";
+    return {
+      isValid: false,
+      error: isIndiaTarget
+        ? "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9."
+        : "Enter a valid phone number for the selected country.",
+    };
+  }
+
+  const compact = cleaned.replace(/[\s\-()]/g, "");
+
+  if (explicitCountry && !isSupportedCountry(explicitCountry)) {
+    return {
+      isValid: false,
+      error: "Please select a valid country code.",
+    };
+  }
+
+  let targetCountry = explicitCountry;
+  if (!targetCountry) {
+    if (compact.startsWith("+")) {
+      const autoParsed = parsePhoneNumberFromString(compact);
+      if (!autoParsed || !autoParsed.country) {
+        return {
+          isValid: false,
+          error: "Enter a valid phone number for the selected country.",
+        };
+      }
+      targetCountry = autoParsed.country;
+    } else {
+      targetCountry = "IN";
+    }
+  }
+
+  if (targetCountry === "IN") {
+    let nationalTen = null;
+    if (compact.startsWith("+")) {
+      if (compact.startsWith("+91") && /^\d{10}$/.test(compact.slice(3))) {
+        nationalTen = compact.slice(3);
+      }
+    } else if (/^\d{10}$/.test(compact)) {
+      nationalTen = compact;
+    }
+
+    if (!nationalTen || !/^[6-9]\d{9}$/.test(nationalTen)) {
+      return {
+        isValid: false,
+        error: "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
+      };
+    }
+
+    const e164 = `+91${nationalTen}`;
+    const parsed = parsePhoneNumberFromString(e164, "IN");
+    if (!parsed || !parsed.isValid() || parsed.country !== "IN") {
+      return {
+        isValid: false,
+        error: "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
+      };
+    }
+
+    return {
+      isValid: true,
+      normalized: parsed.number,
+      country: "IN",
+    };
+  }
+
+  const expectedCallingCode = getCountryCallingCode(targetCountry);
+  if (compact.startsWith("00")) {
+    return {
+      isValid: false,
+      error: "Enter a valid phone number for the selected country.",
+    };
+  }
+
+  const parsed = parsePhoneNumberFromString(compact, targetCountry);
+  if (
+    !parsed ||
+    !parsed.isValid() ||
+    parsed.countryCallingCode !== expectedCallingCode
+  ) {
+    return {
+      isValid: false,
+      error: "Enter a valid phone number for the selected country.",
+    };
+  }
+
+  return {
+    isValid: true,
+    normalized: parsed.number,
+    country: parsed.country || targetCountry,
+  };
 }
 
 function isValidEmail(email) {
@@ -21,7 +123,7 @@ function isValidEmail(email) {
 
 function validateAdvisoryPayload(body = {}) {
   const name = cleanString(body.name);
-  const phone = cleanString(body.phone);
+  const phoneCheck = validateAndNormalizePhone(body.phone, body.phoneCountry);
   const landSize = Number(body.landSize);
   const soilType = cleanString(body.soilType);
   const irrigationSource = cleanString(body.irrigationSource);
@@ -29,8 +131,8 @@ function validateAdvisoryPayload(body = {}) {
   if (name.length < 2 || name.length > 100) {
     return { error: "Name must be between 2 and 100 characters." };
   }
-  if (!isValidPhone(phone)) {
-    return { error: "Please provide a valid phone number (7 to 15 digits)." };
+  if (!phoneCheck.isValid) {
+    return { error: phoneCheck.error };
   }
   if (!Number.isFinite(landSize) || landSize <= 0 || landSize > 100000) {
     return { error: "Land size must be a positive number." };
@@ -59,7 +161,8 @@ function validateAdvisoryPayload(body = {}) {
   return {
     data: {
       name,
-      phone,
+      phone: phoneCheck.normalized,
+      phoneCountry: phoneCheck.country,
       landSize,
       soilType,
       irrigationSource,
@@ -73,7 +176,7 @@ function validateAdvisoryPayload(body = {}) {
 function validateContactPayload(body = {}) {
   const name = cleanString(body.name);
   const email = cleanString(body.email);
-  const phone = cleanString(body.phone);
+  const phoneRaw = cleanString(body.phone);
   const message = cleanString(body.message);
 
   if (name.length < 2 || name.length > 100) {
@@ -82,8 +185,15 @@ function validateContactPayload(body = {}) {
   if (!isValidEmail(email)) {
     return { error: "Please provide a valid email address." };
   }
-  if (phone && !isValidPhone(phone)) {
-    return { error: "Please provide a valid phone number." };
+  let normalizedPhone = null;
+  let phoneCountry = null;
+  if (phoneRaw) {
+    const phoneCheck = validateAndNormalizePhone(phoneRaw, body.phoneCountry);
+    if (!phoneCheck.isValid) {
+      return { error: phoneCheck.error };
+    }
+    normalizedPhone = phoneCheck.normalized;
+    phoneCountry = phoneCheck.country;
   }
   if (message.length < 5 || message.length > 2000) {
     return { error: "Message must be between 5 and 2000 characters." };
@@ -93,19 +203,20 @@ function validateContactPayload(body = {}) {
     data: {
       name,
       email,
-      phone: phone || null,
+      phone: normalizedPhone,
+      phoneCountry,
       message,
     },
   };
 }
 
 function validateSmsPayload(body = {}) {
-  const phone = cleanString(body.phone);
+  const phoneCheck = validateAndNormalizePhone(body.phone, body.phoneCountry);
   const location = cleanString(body.location);
   const question = cleanString(body.question);
 
-  if (!isValidPhone(phone)) {
-    return { error: "Please provide a valid phone number (7 to 15 digits)." };
+  if (!phoneCheck.isValid) {
+    return { error: phoneCheck.error };
   }
   if (location.length < 2 || location.length > 200) {
     return { error: "Location must be between 2 and 200 characters." };
@@ -116,7 +227,8 @@ function validateSmsPayload(body = {}) {
 
   return {
     data: {
-      phone,
+      phone: phoneCheck.normalized,
+      phoneCountry: phoneCheck.country,
       location,
       question,
       language: normalizeLanguage(body.lang),
@@ -149,6 +261,7 @@ function validateTranslatePayload(body = {}) {
 
 module.exports = {
   normalizeLanguage,
+  validateAndNormalizePhone,
   validateAdvisoryPayload,
   validateContactPayload,
   validateSmsPayload,

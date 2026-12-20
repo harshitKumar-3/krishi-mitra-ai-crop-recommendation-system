@@ -1,10 +1,15 @@
 import React, { useState, useEffect } from "react";
 import { useLanguage } from "../context/languageUtils";
 import FormattedAiText from "../components/FormattedAiText";
+import PhoneNumberInput from "../components/PhoneNumberInput";
 import {
   detectTextLanguage,
   satisfiesTargetLanguage,
 } from "../utils/languageDetect";
+import {
+  validatePhoneInput,
+  getPhoneErrorMessage,
+} from "../utils/phoneValidation";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
@@ -38,6 +43,8 @@ export default function Advisory() {
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState("IN");
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [landSize, setLandSize] = useState("");
   const [soilType, setSoilType] = useState("");
   const [irrigationSource, setIrrigationSource] = useState("");
@@ -71,6 +78,8 @@ export default function Advisory() {
   const handleReset = () => {
     setName("");
     setPhone("");
+    setPhoneCountry("IN");
+    setPhoneTouched(false);
     setLandSize("");
     setSoilType("");
     setIrrigationSource("");
@@ -138,8 +147,18 @@ export default function Advisory() {
     };
   }, [savedAdvisory, lang, adviceTranslations, failedTranslationKeys]);
 
+  const phoneCheck = validatePhoneInput(phone, phoneCountry, { required: true });
+  const isPhoneInvalid =
+    (phone.trim().length > 0 || phoneTouched) && !phoneCheck.isValid;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setPhoneTouched(true);
+    if (!phoneCheck.isValid) {
+      setError(getPhoneErrorMessage(phoneCheck.errorCode, isHindi));
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -149,7 +168,8 @@ export default function Advisory() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name,
-          phone,
+          phone: phoneCheck.normalized,
+          phoneCountry,
           landSize: Number(landSize),
           soilType,
           irrigationSource,
@@ -368,7 +388,7 @@ export default function Advisory() {
             <h2 className="text-lg font-bold text-green-900 border-b border-gray-200 pb-2">
               {isHindi ? "1. बुनियादी जानकारी" : "1. Basic Information"}
             </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">
                   {isHindi ? "किसान का नाम *" : "Name *"}
@@ -382,19 +402,25 @@ export default function Advisory() {
                   className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                  {isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
-                </label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+91 XXXXX XXXXX"
-                  required
-                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                />
-              </div>
+              <PhoneNumberInput
+                id="advisory-phone"
+                label={isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
+                countryCode={phoneCountry}
+                onCountryChange={(nextCountry) => {
+                  setPhoneCountry(nextCountry);
+                  setError(null);
+                }}
+                value={phone}
+                onChange={(nextVal) => {
+                  setPhone(nextVal);
+                  setError(null);
+                }}
+                onBlur={() => setPhoneTouched(true)}
+                required={true}
+                isHindi={isHindi}
+                showError={phoneTouched}
+                bgWhite={true}
+              />
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">
                   {isHindi ? "ज़मीन का आकार (एकड़) *" : "Land Size (acres) *"}
@@ -535,7 +561,7 @@ export default function Advisory() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || isPhoneInvalid}
             className="w-full bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white py-3.5 rounded-xl text-lg font-semibold shadow-sm transition"
           >
             {submitting
