@@ -15,8 +15,8 @@ export default function Home({ cropData, cropLoading, cropError, coords }) {
           </h1>
           <p className="text-green-700 font-medium text-base sm:text-lg">
             {isHindi
-              ? "Welcome to KrishiMitra • स्मार्ट खेती और सही फसल सलाह"
-              : "कृषि मित्र • Smart AI Crop & Weather Guidance"}
+              ? "स्मार्ट खेती और सही फसल सलाह"
+              : "Smart AI Crop & Weather Guidance"}
           </p>
           <p className="text-gray-700 text-base sm:text-lg leading-relaxed">
             {isHindi

@@ -62,9 +62,7 @@ export default function App() {
   const { lang, isHindi } = useLanguage();
   const [coords, setCoords] = useState({ lat: null, lon: null });
   const [geoError, setGeoError] = useState(
-    hasGeolocation
-      ? null
-      : "Geolocation is not supported by your browser."
+    hasGeolocation ? null : "LOCATION_UNSUPPORTED"
   );
   const [recState, setRecState] = useState({ key: null, data: null, error: null });
 
@@ -115,7 +113,7 @@ export default function App() {
           setRecState({
             key: currentKey,
             data: null,
-            error: error.message || "Unable to fetch crop recommendations",
+            error: error.message || "FETCH_FAILED",
           });
         }
       });
@@ -127,13 +125,27 @@ export default function App() {
 
   const cropLoading = Boolean(!geoError && (!currentKey || recState.key !== currentKey));
   const resolvedGeoError =
-    geoError === "LOCATION_DENIED"
+    geoError === "LOCATION_UNSUPPORTED"
       ? isHindi
-        ? "लोकेशन की अनुमति नहीं मिली। कृपया ब्राउज़र में लोकेशन चालू करें।"
-        : "Location permission denied or unavailable. Please enable location access."
-      : geoError;
-  const cropError =
-    resolvedGeoError || (recState.key === currentKey ? recState.error : null);
+        ? "आपका ब्राउज़र लोकेशन सपोर्ट नहीं करता।"
+        : "Geolocation is not supported by your browser."
+      : geoError === "LOCATION_DENIED"
+        ? isHindi
+          ? "लोकेशन की अनुमति नहीं मिली। कृपया ब्राउज़र में लोकेशन चालू करें।"
+          : "Location permission denied or unavailable. Please enable location access."
+        : null;
+  const rawRecError = recState.key === currentKey ? recState.error : null;
+  const resolvedRecError =
+    rawRecError === "FETCH_FAILED" || rawRecError === "Failed to fetch crop recommendations"
+      ? isHindi
+        ? "फसल सुझाव लोड नहीं हो सके। कृपया कुछ देर बाद पुनः प्रयास करें।"
+        : "Unable to fetch crop recommendations."
+      : rawRecError === "Recommendation service returned an invalid response"
+        ? isHindi
+          ? "सलाह सेवा से सही जानकारी नहीं मिली।"
+          : rawRecError
+        : rawRecError;
+  const cropError = resolvedGeoError || resolvedRecError;
   const cropData = recState.key === currentKey ? recState.data : null;
 
   return (

@@ -57,10 +57,10 @@ export default function Weather({ coords }) {
         try {
           data = text ? JSON.parse(text) : {};
         } catch {
-          throw new Error("Weather service returned an invalid response");
+          throw new Error("WEATHER_INVALID_RESPONSE");
         }
         if (!res.ok || data.error) {
-          throw new Error(data.error || "Unable to fetch weather data");
+          throw new Error(data.error || "WEATHER_FETCH_ERROR");
         }
         return data;
       })
@@ -75,7 +75,7 @@ export default function Weather({ coords }) {
           setWeatherState({
             key: coordKey,
             data: null,
-            error: err.message || "Unable to fetch weather data",
+            error: err.message || "WEATHER_FETCH_ERROR",
           });
         }
       });
@@ -96,9 +96,20 @@ export default function Weather({ coords }) {
           ? "लोकेशन की अनुमति नहीं मिली। कृपया ब्राउज़र में लोकेशन चालू करें।"
           : "Location permission denied or unavailable. Please enable location access."
         : null;
-  const error =
-    resolvedGeoError || (weatherState.key === coordKey ? weatherState.error : null);
+  const rawWeatherError = weatherState.key === coordKey ? weatherState.error : null;
+  const resolvedWeatherError =
+    rawWeatherError === "WEATHER_INVALID_RESPONSE"
+      ? isHindi
+        ? "मौसम सेवा से सही जानकारी नहीं मिली।"
+        : "Weather service returned an invalid response"
+      : rawWeatherError === "WEATHER_FETCH_ERROR"
+        ? isHindi
+          ? "मौसम की जानकारी लोड नहीं हो सकी।"
+          : "Unable to fetch weather data"
+        : rawWeatherError;
+  const error = resolvedGeoError || resolvedWeatherError;
   const current = weatherState.key === coordKey ? weatherState.data?.current : null;
+  const naLabel = isHindi ? "उपलब्ध नहीं" : "N/A";
 
   const weatherData = current
     ? [
@@ -107,35 +118,35 @@ export default function Weather({ coords }) {
           value:
             current.temperature !== null
               ? `${current.temperature}${current.temperatureUnit}`
-              : "N/A",
+              : naLabel,
         },
         {
           title: isHindi ? "नमी (आर्द्रता)" : "Humidity",
           value:
             current.humidity !== null
               ? `${current.humidity}${current.humidityUnit}`
-              : "N/A",
+              : naLabel,
         },
         {
           title: isHindi ? "हवा की गति" : "Wind Speed",
           value:
             current.windSpeed !== null
               ? `${current.windSpeed} ${current.windSpeedUnit}`
-              : "N/A",
+              : naLabel,
         },
         {
           title: isHindi ? "मिट्टी की नमी" : "Soil Moisture",
           value:
             current.soilMoisture !== null
               ? `${current.soilMoisture}${current.soilMoistureUnit}`
-              : "N/A",
+              : naLabel,
         },
         {
           title: isHindi ? "बारिश" : "Rainfall",
           value:
             current.rainfall !== null
               ? `${current.rainfall} ${current.rainfallUnit}`
-              : "N/A",
+              : naLabel,
         },
       ]
     : [];

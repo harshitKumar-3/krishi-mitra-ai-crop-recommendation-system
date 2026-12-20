@@ -281,7 +281,9 @@ export default function SMSSupport() {
 
                       <span className="text-xs text-gray-500">
                         {req.createdAt
-                          ? new Date(req.createdAt).toLocaleString()
+                          ? new Date(req.createdAt).toLocaleString(
+                              isHindi ? "hi-IN" : "en-IN"
+                            )
                           : ""}
                       </span>
                     </div>

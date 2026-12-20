@@ -1,31 +1,32 @@
 import React from "react";
 import Card from "./card.jsx";
+import { useLanguage } from "../context/languageUtils";
 
 const Cards = ({ data }) => {
+  const { isHindi } = useLanguage();
   if (!data) return null;
 
-  // Map soil data to card designs
   const cards = [
     {
-      title: "pH",
+      title: isHindi ? "मिट्टी का pH" : "pH",
       value: data.ph,
       icon: "🌱",
       bgColor: "bg-green-500",
     },
     {
-      title: "Clay",
+      title: isHindi ? "चिकनी मिट्टी" : "Clay",
       value: data.clay,
       icon: "🟤",
       bgColor: "bg-yellow-600",
     },
     {
-      title: "Sand",
+      title: isHindi ? "रेत" : "Sand",
       value: data.sand,
       icon: "🏖",
       bgColor: "bg-orange-500",
     },
     {
-      title: "Organic Carbon",
+      title: isHindi ? "जैविक कार्बन" : "Organic Carbon",
       value: data.soc,
       icon: "🌾",
       bgColor: "bg-red-500",

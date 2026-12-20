@@ -18,7 +18,9 @@ function LocationFetcher({
   const [loading, setLoading] = useState(!usesSharedState && hasGeolocation);
   const [error, setError] = useState(
     !usesSharedState && !hasGeolocation
-      ? "Geolocation is not supported by your browser."
+      ? isHindi
+        ? "आपका ब्राउज़र लोकेशन सपोर्ट नहीं करता।"
+        : "Geolocation is not supported by your browser."
       : null
   );
 
@@ -50,7 +52,12 @@ function LocationFetcher({
         } catch (err) {
           console.error("Error fetching data:", err);
           if (!cancelled) {
-            setError(err.message || "Unable to fetch crop recommendations");
+            setError(
+              err.message ||
+                (isHindi
+                  ? "फसल सुझाव प्राप्त नहीं हो सके।"
+                  : "Unable to fetch crop recommendations")
+            );
           }
         } finally {
           if (!cancelled) {

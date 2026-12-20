@@ -19,6 +19,9 @@ export function LanguageProvider({ children }) {
     } catch {
       // Ignore storage errors in restricted contexts
     }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang;
+    }
   }, [lang]);
 
   const toggleLang = () => setLang((prev) => (prev === "hi" ? "en" : "hi"));

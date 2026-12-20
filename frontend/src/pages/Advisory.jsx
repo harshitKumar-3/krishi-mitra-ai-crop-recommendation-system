@@ -17,13 +17,13 @@ const CROP_LABELS = {
 };
 
 const SOIL_LABELS = {
-  sandy: { hi: "रेतीली (Sandy)", en: "Sandy" },
-  clay: { hi: "चिकनी (Clay)", en: "Clay" },
-  loamy: { hi: "दोमट (Loamy)", en: "Loamy" },
+  sandy: { hi: "रेतीली मिट्टी", en: "Sandy" },
+  clay: { hi: "चिकनी मिट्टी", en: "Clay" },
+  loamy: { hi: "दोमट मिट्टी", en: "Loamy" },
 };
 
 const IRRIGATION_LABELS = {
-  canal: { hi: "नहर (Canal)", en: "Canal" },
+  canal: { hi: "नहर", en: "Canal" },
   tubeWell: { hi: "ट्यूबवेल / बोरवेल", en: "Tube Well" },
   rainfed: { hi: "बारिश पर आधारित", en: "Rainfed" },
 };

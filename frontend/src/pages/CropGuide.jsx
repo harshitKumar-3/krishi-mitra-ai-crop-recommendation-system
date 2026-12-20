@@ -27,7 +27,12 @@ function CropGuide({
         const text = await res.text();
         const data = text ? JSON.parse(text) : {};
         if (!res.ok || data.error) {
-          throw new Error(data.error || "Failed to fetch data");
+          throw new Error(
+            data.error ||
+              (isHindi
+                ? "फसल जानकारी लोड करने में समस्या आई।"
+                : "Failed to fetch data")
+          );
         }
         return data;
       })
@@ -42,7 +47,11 @@ function CropGuide({
           setFetchState({
             key: coordKey,
             data: null,
-            error: err.message || "Unable to fetch crop recommendations",
+            error:
+              err.message ||
+              (isHindi
+                ? "फसल सुझाव लोड नहीं हो सके।"
+                : "Unable to fetch crop recommendations"),
           });
         }
       });
@@ -50,7 +59,7 @@ function CropGuide({
     return () => {
       cancelled = true;
     };
-  }, [initialSoilData, loadingOverride, coordKey, latitude, longitude, lang]);
+  }, [initialSoilData, loadingOverride, coordKey, latitude, longitude, lang, isHindi]);
 
   const loading =
     loadingOverride !== undefined
