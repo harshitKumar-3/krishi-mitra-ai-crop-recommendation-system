@@ -23,6 +23,7 @@ exports.createSmsRequest = async (req, res) => {
   const aiResult = await getSmsAdvisoryReply({
     location: data.location,
     question: data.question,
+    lang: data.language,
   });
 
   const hasReply = Boolean(aiResult.reply);
@@ -31,14 +32,19 @@ exports.createSmsRequest = async (req, res) => {
     phone: data.phone,
     location: data.location,
     question: data.question,
+    language: data.language,
+    responseLanguage: aiResult.responseLanguage || (hasReply ? data.language : null),
+    languageMismatch: Boolean(aiResult.languageMismatch),
     status: hasReply ? "completed" : "pending",
     response:
       aiResult.reply ||
-      "AI reply temporarily unavailable. Your query has been saved locally.",
+      (data.language === "hi"
+        ? "AI उत्तर अभी उपलब्ध नहीं है। आपका प्रश्न सुरक्षित कर लिया गया है।"
+        : "AI reply temporarily unavailable. Your query has been saved locally."),
     smsGatewayConfigured: gatewayConfigured,
-    deliveryStatus: "simulated_dry_run",
+    deliveryStatus: "not_delivered_no_gateway",
     deliveryNote:
-      "Safe dry-run mode: SMS gateway credentials are not configured. No real SMS was sent.",
+      "SMS gateway is not configured. Query was processed by AI and saved locally; no real SMS was sent.",
     createdAt: new Date().toISOString(),
   };
 

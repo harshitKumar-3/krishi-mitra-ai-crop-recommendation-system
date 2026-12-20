@@ -2,6 +2,23 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const genAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
 
+const MODEL_NAME = "gemini-3.5-flash-lite";
+
+function getSystemInstruction(lang) {
+  if (lang === "en") {
+    return "You are an expert Indian agricultural advisor. Always write your entire response in simple, clear English for Indian farmers, regardless of the language of the user's question or data.";
+  }
+  return "आप एक अनुभवी भारतीय कृषि विशेषज्ञ हैं। उपयोगकर्ता चाहे अंग्रेज़ी, हिंग्लिश या हिंदी किसी भी भाषा में सवाल पूछे, आपको अपना पूरा उत्तर केवल सरल, सहज और गाँव के किसानों के समझने योग्य हिंदी (देवनागरी लिपि) में ही देना है। उत्तर में अंग्रेज़ी वाक्य बिल्कुल न लिखें (केवल जरूरी खाद कोड जैसे NPK या किस्म का नाम लिख सकते हैं)।";
+}
+
+function getModelForLanguage(lang) {
+  if (!genAI) return null;
+  return genAI.getGenerativeModel({
+    model: MODEL_NAME,
+    systemInstruction: getSystemInstruction(lang),
+  });
+}
+
 async function generateWithRetry(model, prompt, maxAttempts = 3) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -20,20 +37,166 @@ async function generateWithRetry(model, prompt, maxAttempts = 3) {
   throw lastError;
 }
 
-async function getCropRecommendation(location, weather, soilProps, soilClass, longRangeForecast) {
-  if (!genAI) {
+function countScriptChars(text = "") {
+  const devanagari = (text.match(/[\u0900-\u097F]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return { devanagari, latin };
+}
+
+function isHindiDevanagari(text = "") {
+  const { devanagari, latin } = countScriptChars(text);
+  return devanagari >= 8 && devanagari >= latin * 0.4;
+}
+
+function detectTextLanguage(text = "") {
+  return isHindiDevanagari(text) ? "hi" : "en";
+}
+
+function extractJsonText(raw = "") {
+  const cleaned = raw.replace(/```json|```/g, "").trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  return match ? match[0] : cleaned;
+}
+
+function collectRecommendationText(parsed) {
+  const parts = [];
+  if (parsed?.location) {
+    parts.push(
+      parsed.location.detected_location,
+      parsed.location.weather_summary,
+      parsed.location.soil_summary
+    );
+  }
+  const crops =
+    parsed?.ai_crop_recommendations?.recommended_crops ||
+    parsed?.recommended_crops ||
+    [];
+  for (const c of crops) {
+    parts.push(
+      c?.name,
+      c?.reason,
+      c?.explanation,
+      c?.["sustainability note"] ?? c?.sustainability_note
+    );
+  }
+  return parts.filter(Boolean).join(" ");
+}
+
+async function ensureTextLanguage(text, targetLang) {
+  const initialLang = detectTextLanguage(text);
+  if (initialLang === targetLang) {
     return {
-      error: "GEMINI_API_KEY is not configured",
-      recommended_crops: [{ name: "AI unavailable", reason: "GEMINI_API_KEY is not configured in backend/.env" }],
+      text,
+      responseLanguage: targetLang,
+      languageMismatch: false,
+    };
+  }
+
+  // Automatic single rewrite pass if Gemini drifted from targetLang
+  try {
+    const model = getModelForLanguage(targetLang);
+    if (model) {
+      const rewritePrompt =
+        targetLang === "hi"
+          ? `नीचे दिए गए कृषि उत्तर को पूरी तरह सरल, बोलचाल की हिंदी (देवनागरी लिपि) में लिखें। कोई भी अंग्रेज़ी वाक्य न रखें, केवल जरूरी जानकारी सरल हिंदी में दें:\n\n${text}`
+          : `Rewrite the following agricultural advice completely in simple, clear English for Indian farmers. Do not keep Hindi/Devanagari sentences:\n\n${text}`;
+      const retryResult = await generateWithRetry(model, rewritePrompt);
+      const rewritten = retryResult?.response?.text()?.trim();
+      if (rewritten) {
+        const finalLang = detectTextLanguage(rewritten);
+        return {
+          text: rewritten,
+          responseLanguage: finalLang,
+          languageMismatch: finalLang !== targetLang,
+        };
+      }
+    }
+  } catch (err) {
+    console.error("Language rewrite fallback error:", err.message);
+  }
+
+  return {
+    text,
+    responseLanguage: initialLang,
+    languageMismatch: initialLang !== targetLang,
+  };
+}
+
+async function ensureRecommendationJsonLanguage(parsed, targetLang) {
+  const sampleText = collectRecommendationText(parsed);
+  const initialLang = detectTextLanguage(sampleText);
+
+  if (initialLang === targetLang) {
+    return {
+      parsed,
+      responseLanguage: targetLang,
+      languageMismatch: false,
     };
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" });
+    const model = getModelForLanguage(targetLang);
+    if (model) {
+      const translatePrompt =
+        targetLang === "hi"
+          ? `नीचे दिए गए JSON की सभी अंग्रेज़ी keys (जैसे location, detected_location, weather_summary, soil_summary, ai_crop_recommendations, recommended_crops, name, reason, estimate time, water requirements, explanation, fertilizer requirement, pesticides requirement, expected yield range, sustainability note) बिल्कुल वैसी ही रखें, लेकिन सभी string values का अनुवाद सरल, गाँव के किसानों के समझने योग्य हिंदी (देवनागरी लिपि) में करें। केवल वैध JSON भेजें:\n\n${JSON.stringify(parsed)}`
+          : `Keep all JSON keys exactly as they are, and translate all string values into simple, clear English for Indian farmers. Output ONLY valid JSON:\n\n${JSON.stringify(parsed)}`;
 
+      const retryResult = await generateWithRetry(model, translatePrompt);
+      const jsonText = extractJsonText(retryResult?.response?.text() || "");
+      const reparsed = JSON.parse(jsonText);
+      const finalLang = detectTextLanguage(collectRecommendationText(reparsed));
+      return {
+        parsed: reparsed,
+        responseLanguage: finalLang,
+        languageMismatch: finalLang !== targetLang,
+      };
+    }
+  } catch (err) {
+    console.error("Recommendation JSON language rewrite error:", err.message);
+  }
+
+  return {
+    parsed,
+    responseLanguage: initialLang,
+    languageMismatch: initialLang !== targetLang,
+  };
+}
+
+function getLanguageRule(lang, isJson = false) {
+  if (lang === "en") {
+    return isJson
+      ? "Write all JSON string values in simple, easy-to-understand English for Indian farmers. Keep JSON property keys exact."
+      : "Write the entire response in simple, easy-to-understand English for Indian farmers.";
+  }
+  return isJson
+    ? "अति महत्वपूर्ण: सभी JSON values सरल, बोलचाल की हिंदी (देवनागरी लिपि) में लिखें ताकि गाँव का किसान आसानी से समझ सके। केवल JSON property keys अंग्रेज़ी में रखें।"
+    : "अति महत्वपूर्ण: पूरा उत्तर केवल सरल, बोलचाल की हिंदी (देवनागरी लिपि) में लिखें। अंग्रेज़ी वाक्यों का उपयोग न करें।";
+}
+
+async function getCropRecommendation(
+  location,
+  weather,
+  soilProps,
+  soilClass,
+  longRangeForecast,
+  lang = "hi"
+) {
+  const model = getModelForLanguage(lang);
+  if (!model) {
+    return {
+      error: "GEMINI_API_KEY is not configured",
+      recommended_crops: [{ name: "AI unavailable", reason: "GEMINI_API_KEY is not configured in backend/.env" }],
+      requestedLanguage: lang,
+      responseLanguage: "en",
+      languageMismatch: lang !== "en",
+    };
+  }
+
+  try {
     const prompt = `
-You are an agricultural expert AI. Based on the following data, recommend the top 5 most suitable crops for this region right now to grow by farmers based on given data. Also consider water availability, expected weather, temperature, and soil details for the current and next few months.
-Provide ONLY valid JSON as output, with no extra commentary or markdown, and write all values in simple, easy-to-understand English for Indian farmers.
+You are an agricultural expert AI. Based on the following data, recommend the top 5 most suitable crops for this region right now to grow by farmers. Consider water availability, expected weather, temperature, and soil details.
+Provide ONLY valid JSON as output, with no extra commentary or markdown. ${getLanguageRule(lang, true)}
 
 Data:
 - Location: ${JSON.stringify(location)}
@@ -46,82 +209,199 @@ Strict Output Format:
 {
   "recommended_crops": [
     {
-      "name": "CropName",
-      "reason": "Why this crop is suitable",
-      "estimate time": "Time duration of complete crop lifecycle",
-      "water requirements": "Water required",
-      "explanation": "Short explanation considering soil type, weather, rainfall, and temperature trends",
-      "fertilizer requirement": "Safe fertilizer suggestions or null",
-      "pesticides requirement": "Safe pesticide advice or null",
-      "expected yield range": "Expected yield range",
-      "sustainability note": "Crop rotation or soil fertility advice"
+      "name": "${lang === "hi" ? "फसल का नाम (जैसे गेहूँ)" : "CropName"}",
+      "reason": "${lang === "hi" ? "यह फसल यहाँ क्यों उपयुक्त है" : "Why this crop is suitable"}",
+      "estimate time": "${lang === "hi" ? "फसल तैयार होने का समय" : "Time duration of complete crop lifecycle"}",
+      "water requirements": "${lang === "hi" ? "पानी की ज़रूरत" : "Water required"}",
+      "explanation": "${lang === "hi" ? "मिट्टी, मौसम और तापमान के अनुसार सरल जानकारी" : "Short explanation considering soil type, weather, rainfall, and temperature trends"}",
+      "fertilizer requirement": "${lang === "hi" ? "सुरक्षित खाद की सलाह" : "Safe fertilizer suggestions or null"}",
+      "pesticides requirement": "${lang === "hi" ? "कीट और सुरक्षित दवाई की सलाह" : "Safe pesticide advice or null"}",
+      "expected yield range": "${lang === "hi" ? "अनुमानित पैदावार" : "Expected yield range"}",
+      "sustainability note": "${lang === "hi" ? "मिट्टी और पानी बचाने की सलाह" : "Crop rotation or soil fertility advice"}"
     }
   ]
 }`;
 
     const result = await generateWithRetry(model, prompt);
-    let text = result.response.text();
-    text = text.replace(/```json|```/g, "").trim();
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      text = jsonMatch[0];
+    const jsonText = extractJsonText(result?.response?.text() || "");
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      console.error("⚠️ JSON parse failed:", e.message, "\nRaw:", jsonText);
+      return {
+        recommended_crops: [{ name: "AI Output (Unparsed)", reason: jsonText }],
+        requestedLanguage: lang,
+        responseLanguage: detectTextLanguage(jsonText),
+        languageMismatch: detectTextLanguage(jsonText) !== lang,
+      };
     }
 
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      console.error("⚠️ JSON parse failed:", e.message, "\nRaw:", text);
-      return { recommended_crops: [{ name: "AI Output (Unparsed)", reason: text }] };
-    }
+    const checked = await ensureRecommendationJsonLanguage(parsed, lang);
+    return {
+      ...checked.parsed,
+      requestedLanguage: lang,
+      responseLanguage: checked.responseLanguage,
+      languageMismatch: checked.languageMismatch,
+    };
   } catch (error) {
     console.error("Gemini AI error:", error.message);
-    return { recommended_crops: [{ name: "AI unavailable", reason: "Error generating recommendation" }] };
+    return {
+      recommended_crops: [
+        {
+          name: lang === "hi" ? "AI सेवा उपलब्ध नहीं" : "AI unavailable",
+          reason:
+            lang === "hi"
+              ? "फसल सुझाव बनाने में त्रुटि हुई।"
+              : "Error generating recommendation",
+        },
+      ],
+      requestedLanguage: lang,
+      responseLanguage: lang,
+      languageMismatch: false,
+    };
   }
 }
 
-async function getPersonalizedAdvisory(details) {
-  if (!genAI) {
+async function getTestCropRecommendation({ lat, lon, lang = "hi" }) {
+  const model = getModelForLanguage(lang);
+  if (!model) {
+    const err = new Error("GEMINI_API_KEY is not configured");
+    err.code = "MISSING_API_KEY";
+    throw err;
+  }
+
+  const prompt = `
+You are an expert crop advisor AI.
+Analyze the following coordinates: latitude ${lat}, longitude ${lon}.
+
+1. Find the location (state, district, village/area).
+2. Summarize relevant weather, rainfall, temperature range, and soil type.
+3. Recommend the 5 most suitable and profitable crops for this location.
+
+${getLanguageRule(lang, true)}
+
+Only output valid JSON matching this exact structure (no markdown, comments, or extra text):
+{
+  "location": {
+    "coordinates": { "lat": "${lat}", "lon": "${lon}" },
+    "detected_location": "${lang === "hi" ? "गाँव/शहर, जिला, राज्य का नाम हिंदी में" : "name of village/district/state"}",
+    "weather_summary": "${lang === "hi" ? "मौसम और तापमान का सरल सारांश हिंदी में" : "short summary of weather & climate"}",
+    "soil_summary": "${lang === "hi" ? "मिट्टी के प्रकार और उपजाऊपन का सारांश हिंदी में" : "soil type, fertility, and moisture capacity"}"
+  },
+  "ai_crop_recommendations": {
+    "recommended_crops": [
+      {
+        "name": "${lang === "hi" ? "फसल का नाम हिंदी में" : "Crop Name"}",
+        "reason": "${lang === "hi" ? "यह फसल क्यों सही है" : "Why it is suitable here"}",
+        "estimate time": "${lang === "hi" ? "फसल की अवधि (दिन/महीने)" : "duration in days/months"}",
+        "water requirements": "${lang === "hi" ? "पानी की आवश्यकता" : "low/medium/high (mm range)"}",
+        "explanation": "${lang === "hi" ? "मिट्टी और मौसम के अनुसार सरल विवरण" : "Detailed description about crop choice and local suitability"}",
+        "fertilizer requirement": "${lang === "hi" ? "खाद की मात्रा और सलाह" : "NPK details"}",
+        "pesticides requirement": "${lang === "hi" ? "कीट और दवाई की सलाह" : "low/medium/high + key pests"}",
+        "expected yield range": "${lang === "hi" ? "अनुमानित उपज प्रति हेक्टेयर/एकड़" : "per hectare yield range"}",
+        "sustainability note": "${lang === "hi" ? "मिट्टी और पानी बचाने का उपाय" : "tips to improve soil health, water conservation"}"
+      }
+    ]
+  }
+}`;
+
+  const result = await generateWithRetry(model, prompt);
+  const aiResponse = extractJsonText(result?.response?.text() || "{}");
+  let parsed;
+  try {
+    parsed = JSON.parse(aiResponse);
+  } catch {
+    const err = new Error("Invalid JSON received from AI service");
+    err.code = "INVALID_JSON";
+    err.raw = aiResponse;
+    throw err;
+  }
+
+  const checked = await ensureRecommendationJsonLanguage(parsed, lang);
+  return {
+    ...checked.parsed,
+    requestedLanguage: lang,
+    responseLanguage: checked.responseLanguage,
+    languageMismatch: checked.languageMismatch,
+  };
+}
+
+async function getPersonalizedAdvisory(details, lang = "hi") {
+  const model = getModelForLanguage(lang);
+  if (!model) {
     return { error: "GEMINI_API_KEY is not configured", advice: null };
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" });
-    const prompt = `
-You are an expert Indian agricultural advisor. A farmer submitted their farm profile:
+    const prompt =
+      lang === "hi"
+        ? `एक भारतीय किसान ने अपने खेत की जानकारी दी है:
+- ज़मीन का आकार: ${details.landSize} एकड़
+- मिट्टी का प्रकार: ${details.soilType}
+- सिंचाई का साधन: ${details.irrigationSource}
+- पिछली फसलें: ${details.previousCrops.length ? details.previousCrops.join(", ") : "कोई नहीं"}
+- उपयोग किए गए खाद/दवाई: ${details.inputsUsed.length ? details.inputsUsed.join(", ") : "कोई नहीं"}
+
+किसान को अगली फसल, मिट्टी की सेहत, सिंचाई और सुरक्षित खाद/कीट नियंत्रण के लिए 4 से 6 छोटे बिंदुओं में सरल गाँव की हिंदी (देवनागरी लिपि) में व्यावहारिक सलाह दें। केवल हिंदी देवनागरी में लिखें।`
+        : `A farmer submitted their farm profile:
 - Land Size: ${details.landSize} acres
 - Soil Type: ${details.soilType}
 - Irrigation Source: ${details.irrigationSource}
 - Previous Crops: ${details.previousCrops.length ? details.previousCrops.join(", ") : "None specified"}
 - Inputs Used: ${details.inputsUsed.length ? details.inputsUsed.join(", ") : "None specified"}
 
-Provide practical, concise farming advice (4 to 6 short bullet points in plain English) covering suitable next crop rotation, soil health, irrigation efficiency, and safe fertilizer/pest management. Do not include markdown headings or unnecessary fluff.`;
+Provide practical, concise farming advice (4 to 6 short bullet points) covering suitable next crop rotation, soil health, irrigation efficiency, and safe fertilizer/pest management in simple English.`;
 
     const result = await generateWithRetry(model, prompt);
-    const advice = result?.response?.text()?.trim();
-    return advice ? { advice } : { error: "Empty AI response", advice: null };
+    const rawAdvice = result?.response?.text()?.trim();
+    if (!rawAdvice) {
+      return { error: "Empty AI response", advice: null };
+    }
+
+    const checked = await ensureTextLanguage(rawAdvice, lang);
+    return {
+      advice: checked.text,
+      responseLanguage: checked.responseLanguage,
+      languageMismatch: checked.languageMismatch,
+    };
   } catch (error) {
     console.error("Gemini Personalized Advisory error:", error.message);
     return { error: "AI advice temporarily unavailable", advice: null };
   }
 }
 
-async function getSmsAdvisoryReply({ location, question }) {
-  if (!genAI) {
+async function getSmsAdvisoryReply({ location, question, lang = "hi" }) {
+  const model = getModelForLanguage(lang);
+  if (!model) {
     return { error: "GEMINI_API_KEY is not configured", reply: null };
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" });
-    const prompt = `
-You are KrishiMitra's SMS farming advisor for Indian farmers.
-Location: ${location}
+    const prompt =
+      lang === "hi"
+        ? `स्थान: ${location}
+किसान का प्रश्न (चाहे अंग्रेज़ी या हिंदी में हो): ${question}
+
+इस प्रश्न का सटीक और उपयोगी कृषि उत्तर केवल सरल, सहज हिंदी (देवनागरी लिपि) में लिखें (320 अक्षरों के अंदर, बिना किसी मार्कडाउन के)। भले ही प्रश्न अंग्रेज़ी में हो, उत्तर केवल हिंदी देवनागरी में ही दें।`
+        : `Location: ${location}
 Farmer Question: ${question}
 
-Write a clear, accurate, actionable agricultural answer suitable for an SMS message (under 320 characters, plain text only, no markdown).`;
+Write a clear, accurate, actionable agricultural answer suitable for an SMS message (under 320 characters, plain text only, no markdown) in simple English.`;
 
     const result = await generateWithRetry(model, prompt);
-    const reply = result?.response?.text()?.trim();
-    return reply ? { reply } : { error: "Empty AI response", reply: null };
+    const rawReply = result?.response?.text()?.trim();
+    if (!rawReply) {
+      return { error: "Empty AI response", reply: null };
+    }
+
+    const checked = await ensureTextLanguage(rawReply, lang);
+    return {
+      reply: checked.text,
+      responseLanguage: checked.responseLanguage,
+      languageMismatch: checked.languageMismatch,
+    };
   } catch (error) {
     console.error("Gemini SMS Reply error:", error.message);
     return { error: "AI reply temporarily unavailable", reply: null };
@@ -130,6 +410,7 @@ Write a clear, accurate, actionable agricultural answer suitable for an SMS mess
 
 module.exports = {
   getCropRecommendation,
+  getTestCropRecommendation,
   getPersonalizedAdvisory,
   getSmsAdvisoryReply,
 };

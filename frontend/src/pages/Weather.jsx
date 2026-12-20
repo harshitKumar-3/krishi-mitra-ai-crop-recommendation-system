@@ -1,10 +1,11 @@
-// src/pages/Weather.jsx
 import React, { useEffect, useState } from "react";
+import { useLanguage } from "../context/languageUtils";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const hasGeolocation = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
 
 export default function Weather({ coords }) {
+  const { isHindi } = useLanguage();
   const [resolvedCoords, setResolvedCoords] = useState(
     coords?.lat && coords?.lon ? coords : { lat: null, lon: null }
   );
@@ -14,7 +15,7 @@ export default function Weather({ coords }) {
       ? null
       : hasGeolocation
         ? null
-        : "Geolocation is not supported by your browser."
+        : "LOCATION_UNSUPPORTED"
   );
 
   const activeCoords = coords?.lat && coords?.lon ? coords : resolvedCoords;
@@ -35,7 +36,7 @@ export default function Weather({ coords }) {
       },
       () => {
         if (!cancelled) {
-          setGeoError("Location permission denied or unavailable. Please enable location access.");
+          setGeoError("LOCATION_DENIED");
         }
       }
     );
@@ -85,47 +86,76 @@ export default function Weather({ coords }) {
   }, [coordKey, activeCoords.lat, activeCoords.lon]);
 
   const loading = Boolean(!geoError && (!coordKey || weatherState.key !== coordKey));
-  const error = geoError || (weatherState.key === coordKey ? weatherState.error : null);
+  const resolvedGeoError =
+    geoError === "LOCATION_UNSUPPORTED"
+      ? isHindi
+        ? "आपका ब्राउज़र लोकेशन सपोर्ट नहीं करता।"
+        : "Geolocation is not supported by your browser."
+      : geoError === "LOCATION_DENIED"
+        ? isHindi
+          ? "लोकेशन की अनुमति नहीं मिली। कृपया ब्राउज़र में लोकेशन चालू करें।"
+          : "Location permission denied or unavailable. Please enable location access."
+        : null;
+  const error =
+    resolvedGeoError || (weatherState.key === coordKey ? weatherState.error : null);
   const current = weatherState.key === coordKey ? weatherState.data?.current : null;
 
   const weatherData = current
     ? [
         {
-          title: "Temperature",
-          value: current.temperature !== null ? `${current.temperature}${current.temperatureUnit}` : "N/A",
+          title: isHindi ? "तापमान" : "Temperature",
+          value:
+            current.temperature !== null
+              ? `${current.temperature}${current.temperatureUnit}`
+              : "N/A",
         },
         {
-          title: "Humidity",
-          value: current.humidity !== null ? `${current.humidity}${current.humidityUnit}` : "N/A",
+          title: isHindi ? "नमी (आर्द्रता)" : "Humidity",
+          value:
+            current.humidity !== null
+              ? `${current.humidity}${current.humidityUnit}`
+              : "N/A",
         },
         {
-          title: "Wind Speed",
-          value: current.windSpeed !== null ? `${current.windSpeed} ${current.windSpeedUnit}` : "N/A",
+          title: isHindi ? "हवा की गति" : "Wind Speed",
+          value:
+            current.windSpeed !== null
+              ? `${current.windSpeed} ${current.windSpeedUnit}`
+              : "N/A",
         },
         {
-          title: "Soil Moisture",
-          value: current.soilMoisture !== null ? `${current.soilMoisture}${current.soilMoistureUnit}` : "N/A",
+          title: isHindi ? "मिट्टी की नमी" : "Soil Moisture",
+          value:
+            current.soilMoisture !== null
+              ? `${current.soilMoisture}${current.soilMoistureUnit}`
+              : "N/A",
         },
         {
-          title: "Rainfall",
-          value: current.rainfall !== null ? `${current.rainfall} ${current.rainfallUnit}` : "N/A",
+          title: isHindi ? "बारिश" : "Rainfall",
+          value:
+            current.rainfall !== null
+              ? `${current.rainfall} ${current.rainfallUnit}`
+              : "N/A",
         },
       ]
     : [];
 
   return (
-    <div className="min-h-screen bg-gray-50 py-12 px-6 mt-20">
-      <h2 className="text-3xl font-bold text-center text-green-800 mb-4">
-        Weather Data
+    <div className="min-h-screen bg-gray-50 pt-28 pb-16 px-4 sm:px-6">
+      <h2 className="text-3xl font-bold text-center text-green-800 mb-3">
+        {isHindi ? "ताज़ा मौसम की जानकारी" : "Weather Data"}
       </h2>
       {coordKey && (
-        <p className="text-center text-sm text-gray-500 mb-12">
-          Coordinates: {Number(activeCoords.lat).toFixed(4)}, {Number(activeCoords.lon).toFixed(4)}
+        <p className="text-center text-sm text-gray-500 mb-10">
+          {isHindi ? "निर्देशांक:" : "Coordinates:"}{" "}
+          {Number(activeCoords.lat).toFixed(4)}, {Number(activeCoords.lon).toFixed(4)}
         </p>
       )}
 
       {loading && (
-        <p className="text-center text-gray-600 mt-10">Loading live weather data...</p>
+        <p className="text-center text-gray-600 mt-10">
+          {isHindi ? "ताज़ा मौसम डेटा लोड हो रहा है..." : "Loading live weather data..."}
+        </p>
       )}
 
       {!loading && error && (
@@ -135,14 +165,14 @@ export default function Weather({ coords }) {
       )}
 
       {!loading && !error && weatherData.length > 0 && (
-        <div className="grid gap-6 md:grid-cols-3 max-w-5xl mx-auto">
+        <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-3 max-w-5xl mx-auto">
           {weatherData.map((item, idx) => (
             <div
               key={idx}
               className="bg-white rounded-2xl shadow-md p-6 text-center border border-gray-200"
             >
               <h3 className="text-lg font-semibold text-green-700">{item.title}</h3>
-              <p className="text-xl mt-2">{item.value}</p>
+              <p className="text-xl font-bold text-gray-800 mt-2">{item.value}</p>
             </div>
           ))}
         </div>

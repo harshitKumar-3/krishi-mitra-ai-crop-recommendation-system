@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useLanguage } from "../context/languageUtils";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const STORAGE_KEY = "smsRequests";
@@ -14,6 +15,7 @@ function loadOwnRequests() {
 }
 
 export default function SMSSupport() {
+  const { lang, isHindi } = useLanguage();
   const [requests, setRequests] = useState(loadOwnRequests);
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
 
@@ -27,7 +29,7 @@ export default function SMSSupport() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
     } catch {
-      // Ignore localStorage quota/privacy errors
+      // Ignore storage errors
     }
   }, [requests]);
 
@@ -44,7 +46,7 @@ export default function SMSSupport() {
         }
       })
       .catch(() => {
-        // Keep safe default (false) if status check fails
+        // Keep safe default (false)
       });
 
     return () => {
@@ -61,7 +63,7 @@ export default function SMSSupport() {
       const res = await fetch(`${API_BASE}/sms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, location, question }),
+        body: JSON.stringify({ phone, location, question, lang }),
       });
 
       const text = await res.text();
@@ -69,11 +71,20 @@ export default function SMSSupport() {
       try {
         data = text ? JSON.parse(text) : {};
       } catch {
-        throw new Error("Server returned an invalid response.");
+        throw new Error(
+          isHindi
+            ? "सर्वर से सही जवाब नहीं मिला।"
+            : "Server returned an invalid response."
+        );
       }
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to process SMS request.");
+        throw new Error(
+          data.error ||
+            (isHindi
+              ? "अनुरोध पूरा करने में समस्या आई।"
+              : "Failed to process SMS request.")
+        );
       }
 
       if (data.sms) {
@@ -85,165 +96,239 @@ export default function SMSSupport() {
       setLocation("");
       setQuestion("");
     } catch (err) {
-      setError(err.message || "Unable to process SMS request.");
+      setError(
+        err.message ||
+          (isHindi
+            ? "अनुरोध पूरा नहीं हो सका।"
+            : "Unable to process SMS request.")
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-green-50 py-12 px-6 mt-16">
-      <h1 className="text-3xl font-bold text-center text-green-800 mb-2">
-        SMS Support
-      </h1>
-      <p className="text-center text-gray-600 mb-4">
-        SMS सहायता <br />
-        Get crop recommendations via SMS when internet is not available.
-      </p>
-
-      {!gatewayConfigured && (
-        <div className="max-w-4xl mx-auto mb-8 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-3 text-sm text-center">
-          <strong>Safe Dry-Run Mode:</strong> Real SMS gateway credentials are not configured. Queries receive genuine AI-generated agricultural replies and are saved locally without sending paid SMS.
-        </div>
-      )}
-
-      <div className="grid md:grid-cols-2 gap-8 max-w-6xl mx-auto">
-        {/* Left Side: Form */}
-        <div className="bg-white shadow-lg rounded-2xl p-6">
-          <h2 className="text-xl font-bold mb-6">
-            Send SMS Request / SMS अनुरोध भेजें
-          </h2>
-
-          {error && (
-            <div className="mb-4 bg-red-50 border border-red-300 text-red-700 rounded-lg p-3 text-sm">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block mb-1 font-medium">
-                Phone Number / फ़ोन नंबर *
-              </label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 9876543210"
-                required
-                className="border rounded-lg px-4 py-2 w-full mb-4"
-              />
-            </div>
-
-            <div>
-              <label className="block mb-1 font-medium">Location / स्थान *</label>
-              <input
-                type="text"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="Village, District, State / गाँव, जिला, राज्य"
-                required
-                className="border rounded-lg px-4 py-2 w-full mb-4"
-              />
-            </div>
-
-            <div>
-              <label className="block mb-1 font-medium">
-                Your Question / आपका प्रश्न *
-              </label>
-              <textarea
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask about crops, weather, fertilizers, market prices... / फसल, मौसम, उर्वरक, बाजार दर के बारे में पूछें..."
-                required
-                className="border rounded-lg px-4 py-2 w-full"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white py-3 rounded-lg text-lg font-semibold"
-            >
-              {submitting
-                ? "Generating AI Reply... / उत्तर तैयार हो रहा है..."
-                : "📩 Send SMS Request / SMS भेजें"}
-            </button>
-          </form>
+    <div className="min-h-screen bg-green-50 pt-28 pb-16 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto">
+        <div className="text-center max-w-3xl mx-auto mb-6">
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-green-800 mb-2">
+            {isHindi ? "SMS सहायता" : "SMS Support"}
+          </h1>
+          <p className="text-gray-700 text-base">
+            {isHindi
+              ? "अपना सवाल लिखें — AI द्वारा खेती का जवाब यहीं तैयार होकर सेव हो जाएगा।"
+              : "Ask your farming question to receive an AI-generated reply saved in your request history."}
+          </p>
         </div>
 
-        {/* Right Side: History (Current Browser Only) */}
-        <div className="bg-white shadow-lg rounded-2xl p-6">
-          <h2 className="text-xl font-bold mb-4">
-            Your Request History / आपका अनुरोध इतिहास
-          </h2>
+        {/* Truthful SMS Gateway Notice */}
+        {!gatewayConfigured && (
+          <div className="max-w-4xl mx-auto mb-8 bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl px-5 py-4 text-sm shadow-sm">
+            <p className="font-bold mb-1">
+              ⚠️{" "}
+              {isHindi
+                ? "SMS डिलीवरी उपलब्ध नहीं है (केवल AI उत्तर और रिकॉर्ड मोड)"
+                : "SMS Delivery Unavailable (No SMS Gateway Configured)"}
+            </p>
+            <p>
+              {isHindi
+                ? "इस समय कोई असली SMS गेटवे (जैसे Twilio/MSG91) जुड़ा नहीं है। आपका प्रश्न AI द्वारा प्रोसेस करके यहीं स्क्रीन पर उत्तर दिखाया जाता है और सुरक्षित रखा जाता है — आपके फोन पर असली SMS नहीं भेजा जाता।"
+                : "No real SMS gateway is configured on the server. Your request is processed by AI and saved locally, and the reply is shown below — no actual SMS is sent to your mobile phone."}
+            </p>
+          </div>
+        )}
 
-          {requests.length === 0 ? (
-            <p className="text-gray-500">No SMS requests sent from this browser yet</p>
-          ) : (
-            <div className="space-y-4">
-              {requests.map((req) => (
-                <div
-                  key={req.id}
-                  className={`border rounded-lg p-4 ${
-                    req.status === "completed"
-                      ? "border-green-400 bg-green-50"
-                      : "border-orange-400 bg-orange-50"
-                  }`}
-                >
-                  {/* Status */}
-                  <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
-                    {req.status === "completed" ? (
-                      <span className="flex items-center gap-2 font-bold text-green-600">
-                        <img
-                          src="/gre.webp"
-                          alt="Completed"
-                          className="w-5 h-5"
-                        />
-                        Completed / पूर्ण
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left Side: Form */}
+          <div className="lg:col-span-5 bg-white shadow-md rounded-2xl border border-green-100 p-6 sm:p-8">
+            <h2 className="text-xl font-bold text-green-900 mb-6">
+              {isHindi ? "खेती का सवाल पूछें" : "Submit Crop Query"}
+            </h2>
+
+            {error && (
+              <div className="mb-4 bg-red-50 border border-red-300 text-red-700 rounded-lg p-3 text-sm">
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block mb-1.5 text-sm font-medium text-gray-700">
+                  {isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+91 XXXXX XXXXX"
+                  required
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full focus:ring-2 focus:ring-green-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block mb-1.5 text-sm font-medium text-gray-700">
+                  {isHindi ? "गाँव / जिला / राज्य *" : "Location *"}
+                </label>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder={
+                    isHindi
+                      ? "उदा. मेरठ, उत्तर प्रदेश"
+                      : "Village, District, State"
+                  }
+                  required
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full focus:ring-2 focus:ring-green-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block mb-1.5 text-sm font-medium text-gray-700">
+                  {isHindi ? "आपका प्रश्न *" : "Your Question *"}
+                </label>
+                <textarea
+                  rows="4"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder={
+                    isHindi
+                      ? "फसल, मौसम, खाद या कीट के बारे में पूछें..."
+                      : "Ask about crops, weather, fertilizers, or pests..."
+                  }
+                  required
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full focus:ring-2 focus:ring-green-500 focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white py-3 rounded-xl text-base font-semibold transition"
+              >
+                {submitting
+                  ? isHindi
+                    ? "AI उत्तर तैयार हो रहा है..."
+                    : "Generating AI Reply..."
+                  : isHindi
+                    ? "📩 प्रश्न भेजें (AI उत्तर पाएं)"
+                    : "📩 Process Query & Generate Reply"}
+              </button>
+            </form>
+          </div>
+
+          {/* Right Side: History (Current Browser Only) */}
+          <div className="lg:col-span-7 bg-white shadow-md rounded-2xl border border-green-100 p-6 sm:p-8">
+            <h2 className="text-xl font-bold text-green-900 mb-4">
+              {isHindi
+                ? "आपके पूछे गए सवाल (इस ब्राउज़र का इतिहास)"
+                : "Your Processed Requests"}
+            </h2>
+
+            {requests.length === 0 ? (
+              <p className="text-gray-500 py-8 text-center">
+                {isHindi
+                  ? "अभी तक इस ब्राउज़र से कोई सवाल नहीं पूछा गया है।"
+                  : "No requests submitted from this browser yet."}
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {requests.map((req) => (
+                  <div
+                    key={req.id}
+                    className={`border rounded-xl p-5 space-y-2 ${
+                      req.status === "completed"
+                        ? "border-green-200 bg-green-50/60"
+                        : "border-orange-300 bg-orange-50/60"
+                    }`}
+                  >
+                    {/* Request Processing Status vs Actual SMS Delivery Status */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {req.status === "completed" ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-green-100 text-green-800 px-2.5 py-1 rounded-full">
+                            <img src="/gre.webp" alt="Processed" className="w-4 h-4" />
+                            {isHindi ? "AI उत्तर तैयार" : "AI Query Processed"}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">
+                            <img
+                              src="/orange.png"
+                              alt="Pending"
+                              className="w-4 h-4 animate-spin"
+                            />
+                            {isHindi ? "प्रतीक्षा में" : "Pending"}
+                          </span>
+                        )}
+
+                        <span
+                          className={`inline-flex items-center text-xs font-semibold px-2.5 py-1 rounded-full ${
+                            req.smsGatewayConfigured
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-amber-100 text-amber-900 border border-amber-300"
+                          }`}
+                        >
+                          {req.smsGatewayConfigured
+                            ? isHindi
+                              ? "SMS भेजा गया"
+                              : "SMS Delivered"
+                            : isHindi
+                              ? "SMS नहीं भेजा गया (गेटवे उपलब्ध नहीं)"
+                              : "SMS Not Delivered (No Gateway)"}
+                        </span>
+                      </div>
+
+                      <span className="text-xs text-gray-500">
+                        {req.createdAt
+                          ? new Date(req.createdAt).toLocaleString()
+                          : ""}
                       </span>
-                    ) : (
-                      <span className="flex items-center gap-2 font-bold text-orange-500">
-                        <img
-                          src="/orange.png"
-                          alt="Pending"
-                          className="w-5 h-5 animate-spin"
-                        />
-                        Pending / लंबित
-                      </span>
+                    </div>
+
+                    <div className="text-sm text-gray-800 space-y-1 pt-1">
+                      <p>
+                        <strong>{isHindi ? "फ़ोन:" : "Phone:"}</strong> {req.phone}
+                      </p>
+                      <p>
+                        <strong>{isHindi ? "स्थान:" : "Location:"}</strong>{" "}
+                        {req.location}
+                      </p>
+                      <p>
+                        <strong>{isHindi ? "प्रश्न:" : "Query:"}</strong>{" "}
+                        {req.question}
+                      </p>
+                    </div>
+
+                    {req.response && (
+                      <div className="mt-2 bg-white border border-green-200 rounded-lg p-3 text-sm text-green-900 space-y-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <strong>{isHindi ? "AI उत्तर:" : "AI Reply:"}</strong>
+                          <span
+                            className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                              req.languageMismatch
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-gray-100 text-gray-700"
+                            }`}
+                          >
+                            {(req.responseLanguage ||
+                              (/[\u0900-\u097F]/.test(req.response) ? "hi" : "en")) === "hi"
+                              ? isHindi
+                                ? "भाषा: हिंदी"
+                                : "Language: Hindi"
+                              : isHindi
+                                ? "भाषा: अंग्रेज़ी"
+                                : "Language: English"}
+                          </span>
+                        </div>
+                        <p>{req.response}</p>
+                      </div>
                     )}
-                    <span className="text-sm text-gray-500">
-                      {req.createdAt ? new Date(req.createdAt).toLocaleString() : ""}
-                    </span>
                   </div>
-
-                  {/* Details */}
-                  <p>
-                    <strong>Phone:</strong> {req.phone}
-                  </p>
-                  <p>
-                    <strong>Location:</strong> {req.location}
-                  </p>
-                  <p>
-                    <strong>Query:</strong> {req.question}
-                  </p>
-
-                  {req.response && (
-                    <p className="mt-2 text-green-700">
-                      <strong>AI Response:</strong> {req.response}
-                    </p>
-                  )}
-
-                  <p className="mt-2 text-xs text-amber-800">
-                    <strong>SMS Delivery:</strong>{" "}
-                    {req.smsGatewayConfigured
-                      ? "Sent via SMS gateway"
-                      : "Simulated (SMS gateway not configured)"}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

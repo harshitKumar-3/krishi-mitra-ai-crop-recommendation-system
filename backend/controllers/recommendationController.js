@@ -2,9 +2,10 @@ const { getLocationDetails } = require("../services/locationService");
 const { getWeatherDetails, getLongRangeForecast } = require("../services/weatherService");
 const { getSoilDetails, getSoilClassification } = require("../services/soilService");
 const { getCropRecommendation } = require("../services/geminiService");
+const { normalizeLanguage } = require("../utils/validators");
 
 exports.getRecommendation = async (req, res) => {
-  const { lat, lon } = req.query;
+  const { lat, lon, lang } = req.query;
 
   if (!lat || !lon) {
     return res.status(400).json({ error: "lat and lon are required" });
@@ -25,7 +26,8 @@ exports.getRecommendation = async (req, res) => {
       weatherDetails,
       soilProps,
       soilClass,
-      longRangeForecast
+      longRangeForecast,
+      normalizeLanguage(lang)
     );
 
     res.json({

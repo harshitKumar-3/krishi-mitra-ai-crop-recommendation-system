@@ -11,13 +11,15 @@ exports.createAdvisory = async (req, res) => {
     return res.status(400).json({ error });
   }
 
-  const aiResult = await getPersonalizedAdvisory(data);
+  const aiResult = await getPersonalizedAdvisory(data, data.language);
 
   const record = {
     id: crypto.randomUUID(),
     ...data,
     aiAdvice: aiResult.advice || null,
     aiStatus: aiResult.advice ? "generated" : "unavailable",
+    responseLanguage: aiResult.responseLanguage || null,
+    languageMismatch: Boolean(aiResult.languageMismatch),
     createdAt: new Date().toISOString(),
   };
 

@@ -6,31 +6,33 @@ import Home from "./pages/Home.jsx";
 import Impact from "./pages/Impact.jsx";
 import Contact from "./pages/Contact.jsx";
 import Advisory from "./pages/Advisory.jsx";
+import CropGuide from "./pages/CropGuide.jsx";
 import Footer from "./components/FF.jsx";
 import Cards from "./components/Cards.jsx";
 import SmsSupport from "./pages/SmsSupport.jsx";
 import Weather from "./pages/Weather";
+import { useLanguage } from "./context/languageUtils";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 const hasGeolocation = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
 
-let cachedRequest = null;
+const requestCache = new Map();
 
 function sanitizeResponse(text) {
   return text
-    .replace(/^```json/, "") // remove starting ```json
-    .replace(/```$/, "")     // remove ending ```
+    .replace(/^```json/, "")
+    .replace(/```$/, "")
     .trim();
 }
 
-function fetchRecommendationOnce(latitude, longitude) {
-  const key = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
-  if (cachedRequest && cachedRequest.key === key) {
-    return cachedRequest.promise;
+function fetchRecommendationOnce(latitude, longitude, lang) {
+  const key = `${latitude.toFixed(4)},${longitude.toFixed(4)},${lang}`;
+  if (requestCache.has(key)) {
+    return requestCache.get(key);
   }
 
   const promise = fetch(
-    `${API_BASE}/test-recommendation?lat=${latitude}&lon=${longitude}`
+    `${API_BASE}/test-recommendation?lat=${latitude}&lon=${longitude}&lang=${lang}`
   )
     .then(async (response) => {
       const text = await response.text();
@@ -48,58 +50,41 @@ function fetchRecommendationOnce(latitude, longitude) {
       return data;
     })
     .catch((err) => {
-      if (cachedRequest && cachedRequest.key === key) {
-        cachedRequest = null;
-      }
+      requestCache.delete(key);
       throw err;
     });
 
-  cachedRequest = { key, promise };
+  requestCache.set(key, promise);
   return promise;
 }
 
 export default function App() {
+  const { lang, isHindi } = useLanguage();
   const [coords, setCoords] = useState({ lat: null, lon: null });
-  const [cropData, setCropData] = useState(null);
-  const [cropLoading, setCropLoading] = useState(hasGeolocation);
-  const [cropError, setCropError] = useState(
-    hasGeolocation ? null : "Geolocation is not supported by your browser."
+  const [geoError, setGeoError] = useState(
+    hasGeolocation
+      ? null
+      : "Geolocation is not supported by your browser."
   );
+  const [recState, setRecState] = useState({ key: null, data: null, error: null });
 
   useEffect(() => {
     if (!hasGeolocation) return;
 
     let cancelled = false;
-
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
+      (position) => {
         if (!cancelled) {
-          setCoords({ lat: latitude, lon: longitude });
-        }
-
-        try {
-          const data = await fetchRecommendationOnce(latitude, longitude);
-          if (!cancelled) {
-            setCropData(data);
-            setCropError(null);
-          }
-        } catch (error) {
-          console.error("Error fetching crop recommendation:", error);
-          if (!cancelled) {
-            setCropError(error.message || "Unable to fetch crop recommendations");
-          }
-        } finally {
-          if (!cancelled) {
-            setCropLoading(false);
-          }
+          setCoords({
+            lat: position.coords.latitude,
+            lon: position.coords.longitude,
+          });
         }
       },
       (error) => {
         console.error("Geolocation error:", error);
         if (!cancelled) {
-          setCropError("Location permission denied or unavailable. Please enable location access.");
-          setCropLoading(false);
+          setGeoError("LOCATION_DENIED");
         }
       }
     );
@@ -109,71 +94,47 @@ export default function App() {
     };
   }, []);
 
-  // ✅ render crop cards if data available
-  const renderCropCards = () => {
-    if (cropLoading) {
-      return <p className="p-6 pt-24 text-gray-500">Loading crop recommendations...</p>;
-    }
+  const currentKey =
+    coords.lat && coords.lon
+      ? `${coords.lat.toFixed(4)},${coords.lon.toFixed(4)},${lang}`
+      : null;
 
-    if (cropError) {
-      return (
-        <div className="p-6 pt-24 max-w-2xl mx-auto">
-          <div className="p-4 border border-red-300 bg-red-50 text-red-700 rounded-xl">
-            <p className="font-semibold">Unable to load crop recommendations</p>
-            <p className="text-sm mt-1">{cropError}</p>
-          </div>
-        </div>
-      );
-    }
+  useEffect(() => {
+    if (!currentKey) return;
 
-    const crops = cropData?.ai_crop_recommendations?.recommended_crops || [];
+    let cancelled = false;
+    fetchRecommendationOnce(coords.lat, coords.lon, lang)
+      .then((data) => {
+        if (!cancelled) {
+          setRecState({ key: currentKey, data, error: null });
+        }
+      })
+      .catch((error) => {
+        console.error("Error fetching crop recommendation:", error);
+        if (!cancelled) {
+          setRecState({
+            key: currentKey,
+            data: null,
+            error: error.message || "Unable to fetch crop recommendations",
+          });
+        }
+      });
 
-    return (
-      <div className="p-6 pt-24 max-w-6xl mx-auto">
-        <h1 className="text-2xl font-bold mb-4">Recommended Crops</h1>
+    return () => {
+      cancelled = true;
+    };
+  }, [currentKey, coords.lat, coords.lon, lang]);
 
-        {cropData?.location?.detected_location && (
-          <div className="mb-6 p-4 border rounded-xl bg-green-50 text-sm text-gray-700 space-y-1">
-            <p><strong>Location:</strong> {cropData.location.detected_location}</p>
-            {cropData.location.weather_summary && (
-              <p><strong>Weather:</strong> {cropData.location.weather_summary}</p>
-            )}
-            {cropData.location.soil_summary && (
-              <p><strong>Soil:</strong> {cropData.location.soil_summary}</p>
-            )}
-          </div>
-        )}
-
-        {crops.length === 0 ? (
-          <p className="text-gray-500">No crop recommendations available for this location.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {crops.map((crop, index) => (
-              <div
-                key={index}
-                className="p-4 border rounded-xl shadow-md bg-white hover:shadow-lg transition"
-              >
-                <h2 className="text-xl font-semibold text-green-700 mb-2">{crop.name}</h2>
-                <p className="text-gray-600 mb-2">{crop.reason}</p>
-
-                <ul className="text-sm text-gray-700 space-y-1">
-                  <li><strong>⏳ Time:</strong> {crop["estimate time"] ?? crop.estimate_time}</li>
-                  <li><strong>💧 Water:</strong> {crop["water requirements"] ?? crop.water_requirements}</li>
-                  <li><strong>🌱 Fertilizer:</strong> {crop["fertilizer requirement"] ?? crop.fertilizer_requirement}</li>
-                  <li><strong>🛡️ Pesticides:</strong> {crop["pesticides requirement"] ?? crop.pesticides_requirement}</li>
-                  <li><strong>🌾 Yield:</strong> {crop["expected yield range"] ?? crop.expected_yield_range}</li>
-                  <li><strong>♻️ Note:</strong> {crop["sustainability note"] ?? crop.sustainability_note}</li>
-                </ul>
-                {crop.explanation && (
-                  <p className="text-sm text-gray-600 mt-3">{crop.explanation}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  };
+  const cropLoading = Boolean(!geoError && (!currentKey || recState.key !== currentKey));
+  const resolvedGeoError =
+    geoError === "LOCATION_DENIED"
+      ? isHindi
+        ? "लोकेशन की अनुमति नहीं मिली। कृपया ब्राउज़र में लोकेशन चालू करें।"
+        : "Location permission denied or unavailable. Please enable location access."
+      : geoError;
+  const cropError =
+    resolvedGeoError || (recState.key === currentKey ? recState.error : null);
+  const cropData = recState.key === currentKey ? recState.data : null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -195,8 +156,25 @@ export default function App() {
           <Route path="/impact" element={<Impact />} />
           <Route path="/advisory" element={<Advisory />} />
           <Route path="/sms-support" element={<SmsSupport />} />
-          {/* ✅ Show crop cards directly here */}
-          <Route path="/crop-guide" element={renderCropCards()} />
+          <Route
+            path="/crop-guide"
+            element={
+              <div className="min-h-screen bg-green-50 pt-24 pb-12 px-4 sm:px-6">
+                <div className="max-w-6xl mx-auto">
+                  <h1 className="text-3xl font-bold text-green-800 mb-6">
+                    {isHindi ? "सुझाई गई फसलें" : "Recommended Crops"}
+                  </h1>
+                  <CropGuide
+                    soilData={cropData}
+                    latitude={coords.lat}
+                    longitude={coords.lon}
+                    loadingOverride={cropLoading}
+                    errorOverride={cropError}
+                  />
+                </div>
+              </div>
+            }
+          />
           <Route path="/contact" element={<Contact />} />
           <Route path="/weather" element={<Weather coords={coords} />} />
         </Routes>

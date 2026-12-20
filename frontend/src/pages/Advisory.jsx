@@ -1,15 +1,36 @@
 import React, { useState } from "react";
+import { useLanguage } from "../context/languageUtils";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
 const INPUT_OPTIONS = [
-  "Organic fertilizers",
-  "Pesticide spray",
-  "Fungicide",
-  "None",
+  { value: "Organic fertilizers", hi: "जैविक खाद", en: "Organic fertilizers" },
+  { value: "Pesticide spray", hi: "कीटनाशक छिड़काव", en: "Pesticide spray" },
+  { value: "Fungicide", hi: "फफूंदनाशक दवा", en: "Fungicide" },
+  { value: "None", hi: "कोई नहीं", en: "None" },
 ];
 
+const CROP_LABELS = {
+  wheat: { hi: "गेहूँ", en: "Wheat" },
+  rice: { hi: "धान (चावल)", en: "Rice" },
+  maize: { hi: "मक्का", en: "Maize" },
+};
+
+const SOIL_LABELS = {
+  sandy: { hi: "रेतीली (Sandy)", en: "Sandy" },
+  clay: { hi: "चिकनी (Clay)", en: "Clay" },
+  loamy: { hi: "दोमट (Loamy)", en: "Loamy" },
+};
+
+const IRRIGATION_LABELS = {
+  canal: { hi: "नहर (Canal)", en: "Canal" },
+  tubeWell: { hi: "ट्यूबवेल / बोरवेल", en: "Tube Well" },
+  rainfed: { hi: "बारिश पर आधारित", en: "Rainfed" },
+};
+
 export default function Advisory() {
+  const { lang, isHindi } = useLanguage();
+
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [landSize, setLandSize] = useState("");
@@ -28,6 +49,10 @@ export default function Advisory() {
       setPreviousCrops([...previousCrops, selectedCrop]);
       setSelectedCrop("");
     }
+  };
+
+  const handleRemoveCrop = (cropToRemove) => {
+    setPreviousCrops((prev) => prev.filter((c) => c !== cropToRemove));
   };
 
   const handleToggleInput = (item) => {
@@ -66,6 +91,7 @@ export default function Advisory() {
           irrigationSource,
           previousCrops,
           inputsUsed,
+          lang,
         }),
       });
 
@@ -74,16 +100,30 @@ export default function Advisory() {
       try {
         data = text ? JSON.parse(text) : {};
       } catch {
-        throw new Error("Server returned an invalid response.");
+        throw new Error(
+          isHindi
+            ? "सर्वर से सही जवाब नहीं मिला।"
+            : "Server returned an invalid response."
+        );
       }
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to submit advisory request.");
+        throw new Error(
+          data.error ||
+            (isHindi
+              ? "सलाह अनुरोध जमा करने में समस्या आई।"
+              : "Failed to submit advisory request.")
+        );
       }
 
       setSavedAdvisory(data.advisory);
     } catch (err) {
-      setError(err.message || "Unable to submit advisory request.");
+      setError(
+        err.message ||
+          (isHindi
+            ? "सलाह अनुरोध जमा नहीं हो सका।"
+            : "Unable to submit advisory request.")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -91,39 +131,101 @@ export default function Advisory() {
 
   if (savedAdvisory) {
     return (
-      <div className="min-h-screen bg-green-50 flex items-center justify-center px-4 pt-24 pb-12">
-        <div className="bg-white shadow-lg rounded-2xl p-8 max-w-2xl w-full">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold text-green-700 mb-2">
-              Thank you, {savedAdvisory.name}! Your advisory request has been saved.
+      <div className="min-h-screen bg-green-50 pt-28 pb-14 px-4 sm:px-6">
+        <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl border border-green-100 p-6 sm:p-10 space-y-6">
+          <div className="text-center border-b border-green-100 pb-6">
+            <span className="inline-block bg-green-100 text-green-800 text-xs font-semibold px-3 py-1 rounded-full mb-3">
+              {isHindi ? "अनुरोध सुरक्षित हो गया" : "Request Saved"}
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-green-800">
+              {isHindi
+                ? `धन्यवाद, ${savedAdvisory.name}! आपकी खेती की जानकारी सुरक्षित कर ली गई है।`
+                : `Thank you, ${savedAdvisory.name}! Your advisory request has been saved.`}
             </h2>
-            <p className="text-gray-700 text-lg mb-4">
-              धन्यवाद! आपका सलाह अनुरोध सुरक्षित कर लिया गया है।
-            </p>
           </div>
 
+          {/* Submitted Farm Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-gray-50 rounded-xl p-4 text-sm">
+            <div>
+              <p className="text-gray-500">{isHindi ? "ज़मीन" : "Land Size"}</p>
+              <p className="font-semibold text-gray-800">
+                {savedAdvisory.landSize} {isHindi ? "एकड़" : "acres"}
+              </p>
+            </div>
+            <div>
+              <p className="text-gray-500">{isHindi ? "मिट्टी" : "Soil Type"}</p>
+              <p className="font-semibold text-gray-800">
+                {SOIL_LABELS[savedAdvisory.soilType]?.[lang] || savedAdvisory.soilType}
+              </p>
+            </div>
+            <div>
+              <p className="text-gray-500">{isHindi ? "सिंचाई" : "Irrigation"}</p>
+              <p className="font-semibold text-gray-800">
+                {IRRIGATION_LABELS[savedAdvisory.irrigationSource]?.[lang] ||
+                  savedAdvisory.irrigationSource}
+              </p>
+            </div>
+            <div>
+              <p className="text-gray-500">{isHindi ? "पिछली फसलें" : "Previous Crops"}</p>
+              <p className="font-semibold text-gray-800">
+                {savedAdvisory.previousCrops?.length
+                  ? savedAdvisory.previousCrops
+                      .map((c) => CROP_LABELS[c]?.[lang] || c)
+                      .join(", ")
+                  : isHindi
+                    ? "कोई नहीं"
+                    : "None"}
+              </p>
+            </div>
+          </div>
+
+          {/* AI Advice Box */}
           {savedAdvisory.aiAdvice ? (
-            <div className="mt-4 bg-green-50 border border-green-200 rounded-xl p-5 text-left">
-              <h3 className="text-lg font-semibold text-green-800 mb-2">
-                Personalized AI Agricultural Advice
-              </h3>
-              <p className="text-gray-700 whitespace-pre-line text-sm leading-relaxed">
+            <div className="bg-green-50 border-l-4 border-green-600 rounded-xl p-6 text-left shadow-sm">
+              <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+                <h3 className="text-lg sm:text-xl font-bold text-green-900">
+                  🌾{" "}
+                  {isHindi
+                    ? "आपके खेत के लिए व्यक्तिगत AI सलाह"
+                    : "Personalized AI Agricultural Advice"}
+                </h3>
+                {savedAdvisory.responseLanguage && (
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                      savedAdvisory.languageMismatch
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-green-100 text-green-800"
+                    }`}
+                  >
+                    {savedAdvisory.responseLanguage === "hi"
+                      ? isHindi
+                        ? "भाषा: हिंदी"
+                        : "Language: Hindi"
+                      : isHindi
+                        ? "भाषा: अंग्रेज़ी (हिंदी अनुवाद उपलब्ध नहीं)"
+                        : "Language: English"}
+                  </span>
+                )}
+              </div>
+              <p className="text-gray-800 whitespace-pre-line text-sm sm:text-base leading-relaxed">
                 {savedAdvisory.aiAdvice}
               </p>
             </div>
           ) : (
-            <p className="text-sm text-gray-600 text-center mt-2">
-              AI advice is temporarily unavailable, but your farm details have been saved.
-            </p>
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center text-sm text-amber-900">
+              {isHindi
+                ? "AI सलाह अभी उपलब्ध नहीं हो सकी, लेकिन आपका फॉर्म विवरण सुरक्षित कर लिया गया है।"
+                : "AI advice is temporarily unavailable, but your farm details have been saved."}
+            </div>
           )}
 
-          <div className="mt-6 text-center">
+          <div className="text-center pt-2">
             <button
               type="button"
               onClick={handleReset}
-              className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-medium"
+              className="bg-green-700 hover:bg-green-800 text-white px-6 py-2.5 rounded-lg font-semibold transition"
             >
-              Submit Another Request
+              {isHindi ? "नया सलाह अनुरोध भरें" : "Submit Another Request"}
             </button>
           </div>
         </div>
@@ -132,42 +234,48 @@ export default function Advisory() {
   }
 
   return (
-    <div className="min-h-screen bg-green-50 py-12 px-6 mt-16">
-      <div className="max-w-3xl mx-auto bg-white shadow-lg rounded-2xl p-8">
-        <h1 className="text-3xl font-bold text-center text-gray-800 mb-2">
-          Personalized Advisory
-        </h1>
-        <p className="text-center text-gray-600 mb-8">
-          Share your farming details to get personalized recommendations.
-        </p>
+    <div className="min-h-screen bg-green-50 pt-28 pb-16 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-5xl mx-auto bg-white shadow-lg rounded-2xl border border-green-100 p-6 sm:p-10">
+        <div className="text-center max-w-2xl mx-auto mb-8">
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-green-800 mb-2">
+            {isHindi ? "व्यक्तिगत कृषि सलाह" : "Personalized Advisory"}
+          </h1>
+          <p className="text-gray-600 text-base">
+            {isHindi
+              ? "अपने खेत, मिट्टी और सिंचाई की जानकारी भरें और तुरंत AI खेती सलाह पाएं।"
+              : "Share your farming details to receive personalized crop and soil recommendations."}
+          </p>
+        </div>
 
         {error && (
-          <div className="mb-6 bg-red-50 border border-red-300 text-red-700 rounded-lg p-3 text-sm">
+          <div className="mb-6 bg-red-50 border border-red-300 text-red-700 rounded-xl p-4 text-sm">
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-8">
           {/* Basic Information */}
-          <div>
-            <h2 className="text-xl font-semibold mb-4">Basic Information</h2>
-            <div className="grid md:grid-cols-2 gap-4">
+          <section className="bg-gray-50/70 rounded-xl p-5 sm:p-6 border border-gray-100 space-y-5">
+            <h2 className="text-lg font-bold text-green-900 border-b border-gray-200 pb-2">
+              {isHindi ? "1. बुनियादी जानकारी" : "1. Basic Information"}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Name / नाम
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {isHindi ? "किसान का नाम *" : "Name *"}
                 </label>
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your name"
+                  placeholder={isHindi ? "अपना नाम लिखें" : "Enter your name"}
                   required
-                  className="mt-2 border rounded-lg px-4 py-2 w-full"
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Phone Number / फ़ोन नंबर
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {isHindi ? "मोबाइल नंबर *" : "Phone Number *"}
                 </label>
                 <input
                   type="tel"
@@ -175,128 +283,159 @@ export default function Advisory() {
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+91 XXXXX XXXXX"
                   required
-                  className="mt-2 border rounded-lg px-4 py-2 w-full"
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {isHindi ? "ज़मीन का आकार (एकड़) *" : "Land Size (acres) *"}
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={landSize}
+                  onChange={(e) => setLandSize(e.target.value)}
+                  placeholder={isHindi ? "उदा. 2.5" : "E.g. 2.5"}
+                  required
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
                 />
               </div>
             </div>
-            <div className="mt-4">
-              <label className="block text-sm font-medium text-gray-700">
-                Land Size (acres) / भूमि का आकार (एकड़)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={landSize}
-                onChange={(e) => setLandSize(e.target.value)}
-                placeholder="E.g. 2.5 acres"
-                required
-                className="mt-2 border rounded-lg px-4 py-2 w-full"
-              />
-            </div>
-          </div>
+          </section>
 
           {/* Soil & Irrigation */}
-          <div>
-            <h2 className="text-xl font-semibold mb-4">Soil & Irrigation</h2>
-            <div className="grid md:grid-cols-2 gap-4">
+          <section className="bg-gray-50/70 rounded-xl p-5 sm:p-6 border border-gray-100 space-y-5">
+            <h2 className="text-lg font-bold text-green-900 border-b border-gray-200 pb-2">
+              {isHindi ? "2. मिट्टी और सिंचाई" : "2. Soil & Irrigation"}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Soil Type / मिट्टी का प्रकार
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {isHindi ? "मिट्टी का प्रकार *" : "Soil Type *"}
                 </label>
                 <select
                   value={soilType}
                   onChange={(e) => setSoilType(e.target.value)}
-                  className="mt-2 border rounded-lg px-4 py-2 w-full"
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
                   required
                 >
-                  <option value="">Select soil type</option>
-                  <option value="sandy">Sandy</option>
-                  <option value="clay">Clay</option>
-                  <option value="loamy">Loamy</option>
+                  <option value="">
+                    {isHindi ? "मिट्टी चुनें" : "Select soil type"}
+                  </option>
+                  <option value="sandy">{SOIL_LABELS.sandy[lang]}</option>
+                  <option value="clay">{SOIL_LABELS.clay[lang]}</option>
+                  <option value="loamy">{SOIL_LABELS.loamy[lang]}</option>
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Irrigation Source / सिंचाई का साधन
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {isHindi ? "सिंचाई का साधन *" : "Irrigation Source *"}
                 </label>
                 <select
                   value={irrigationSource}
                   onChange={(e) => setIrrigationSource(e.target.value)}
-                  className="mt-2 border rounded-lg px-4 py-2 w-full"
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
                   required
                 >
-                  <option value="">Select irrigation type</option>
-                  <option value="canal">Canal</option>
-                  <option value="tubeWell">Tube Well</option>
-                  <option value="rainfed">Rainfed</option>
+                  <option value="">
+                    {isHindi ? "सिंचाई का साधन चुनें" : "Select irrigation type"}
+                  </option>
+                  <option value="canal">{IRRIGATION_LABELS.canal[lang]}</option>
+                  <option value="tubeWell">{IRRIGATION_LABELS.tubeWell[lang]}</option>
+                  <option value="rainfed">{IRRIGATION_LABELS.rainfed[lang]}</option>
                 </select>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Previous Crops */}
-          <div>
-            <h2 className="text-xl font-semibold mb-4">Previous Crops</h2>
-            <label className="block text-sm font-medium text-gray-700">
-              Crop History / पिछली फसलें
-            </label>
-            <div className="flex gap-2 mt-2">
-              <select
-                value={selectedCrop}
-                onChange={(e) => setSelectedCrop(e.target.value)}
-                className="border rounded-lg px-4 py-2 w-full"
-              >
-                <option value="">Select a crop</option>
-                <option value="wheat">Wheat</option>
-                <option value="rice">Rice</option>
-                <option value="maize">Maize</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleAddCrop}
-                className="bg-green-500 text-white px-4 rounded-lg"
-              >
-                Add
-              </button>
-            </div>
-            {previousCrops.length > 0 && (
-              <div className="flex flex-wrap gap-2 mt-3">
-                {previousCrops.map((crop) => (
-                  <span
-                    key={crop}
-                    className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm capitalize"
+          {/* Previous Crops & Inputs */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <section className="bg-gray-50/70 rounded-xl p-5 sm:p-6 border border-gray-100 space-y-4">
+              <h2 className="text-lg font-bold text-green-900 border-b border-gray-200 pb-2">
+                {isHindi ? "3. पिछली फसलें" : "3. Previous Crops"}
+              </h2>
+              <label className="block text-sm font-medium text-gray-700">
+                {isHindi ? "पिछली बोई गई फसल चुनें" : "Select crop history"}
+              </label>
+              <div className="flex gap-2">
+                <select
+                  value={selectedCrop}
+                  onChange={(e) => setSelectedCrop(e.target.value)}
+                  className="border border-gray-300 rounded-lg px-4 py-2.5 w-full bg-white focus:ring-2 focus:ring-green-500 focus:outline-none"
+                >
+                  <option value="">
+                    {isHindi ? "फसल चुनें" : "Select a crop"}
+                  </option>
+                  <option value="wheat">{CROP_LABELS.wheat[lang]}</option>
+                  <option value="rice">{CROP_LABELS.rice[lang]}</option>
+                  <option value="maize">{CROP_LABELS.maize[lang]}</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddCrop}
+                  className="bg-green-600 hover:bg-green-700 text-white px-5 rounded-lg font-medium shrink-0 transition"
+                >
+                  {isHindi ? "जोड़ें" : "Add"}
+                </button>
+              </div>
+              {previousCrops.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {previousCrops.map((crop) => (
+                    <span
+                      key={crop}
+                      className="inline-flex items-center gap-1.5 bg-green-100 text-green-900 px-3 py-1 rounded-full text-sm font-medium"
+                    >
+                      {CROP_LABELS[crop]?.[lang] || crop}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCrop(crop)}
+                        aria-label={`Remove ${crop}`}
+                        className="text-green-700 hover:text-red-600 font-bold"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="bg-gray-50/70 rounded-xl p-5 sm:p-6 border border-gray-100 space-y-4">
+              <h2 className="text-lg font-bold text-green-900 border-b border-gray-200 pb-2">
+                {isHindi ? "4. खाद और दवाई का उपयोग" : "4. Pesticides & Fertilizers"}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                {INPUT_OPTIONS.map((item) => (
+                  <label
+                    key={item.value}
+                    className="flex items-center gap-2.5 bg-white border border-gray-200 rounded-lg px-3 py-2.5 cursor-pointer hover:border-green-400"
                   >
-                    {crop}
-                  </span>
+                    <input
+                      type="checkbox"
+                      checked={inputsUsed.includes(item.value)}
+                      onChange={() => handleToggleInput(item.value)}
+                      className="accent-green-600 w-4 h-4"
+                    />
+                    <span className="text-sm text-gray-800">{item[lang]}</span>
+                  </label>
                 ))}
               </div>
-            )}
-          </div>
-
-          {/* Pesticides & Fertilizers */}
-          <div>
-            <h2 className="text-xl font-semibold mb-4">Pesticides & Fertilizers</h2>
-            <div className="grid md:grid-cols-2 gap-2">
-              {INPUT_OPTIONS.map((item, index) => (
-                <label key={index} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={inputsUsed.includes(item)}
-                    onChange={() => handleToggleInput(item)}
-                  />
-                  {item}
-                </label>
-              ))}
-            </div>
+            </section>
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white py-3 rounded-lg text-lg font-semibold"
+            className="w-full bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white py-3.5 rounded-xl text-lg font-semibold shadow-sm transition"
           >
-            {submitting ? "Submitting... / जमा हो रहा है..." : "Submit / जमा करें"}
+            {submitting
+              ? isHindi
+                ? "AI सलाह तैयार हो रही है..."
+                : "Generating AI Advice..."
+              : isHindi
+                ? "सलाह प्राप्त करें / जमा करें"
+                : "Get Advisory / Submit"}
           </button>
         </form>
       </div>

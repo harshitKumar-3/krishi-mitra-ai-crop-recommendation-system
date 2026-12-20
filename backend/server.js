@@ -55,43 +55,20 @@ app.use(
   })
 );
 
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-
 const recommendationRoutes = require("./routes/recommendationRoutes");
 const advisoryRoutes = require("./routes/advisoryRoutes");
 const contactRoutes = require("./routes/contactRoutes");
 const smsRoutes = require("./routes/smsRoutes");
 const { getWeatherDetails } = require("./services/weatherService");
+const { getTestCropRecommendation } = require("./services/geminiService");
 const { createRateLimiter } = require("./utils/rateLimiter");
+const { normalizeLanguage } = require("./utils/validators");
 
 const apiLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 });
 
 app.use(express.json({ limit: "100kb" }));
 
 const PORT = process.env.PORT || 3000;
-
-// Gemini AI Setup
-const genAI = GEMINI_API_KEY ? new GoogleGenerativeAI(GEMINI_API_KEY) : null;
-const geminiModel = genAI ? genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" }) : null;
-
-async function generateWithRetry(model, prompt, maxAttempts = 3) {
-  let lastError;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await model.generateContent(prompt);
-    } catch (err) {
-      lastError = err;
-      const msg = err?.message || "";
-      const isTransient = msg.includes("503") || msg.includes("429") || msg.includes("high demand");
-      if (!isTransient || attempt === maxAttempts) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, attempt * 1000));
-    }
-  }
-  throw lastError;
-}
 
 // Health Check
 app.get("/health", (req, res) => {
@@ -218,80 +195,31 @@ app.get("/weather", async (req, res) => {
 
 app.get("/test-recommendation", apiLimiter, async (req, res) => {
   try {
-    const { lat, lon } = req.query;
+    const { lat, lon, lang } = req.query;
     if (!lat || !lon) {
       return res.status(400).json({ error: "lat and lon query params are required" });
     }
 
-    if (!geminiModel) {
+    const activeLang = normalizeLanguage(lang);
+    const parsed = await getTestCropRecommendation({ lat, lon, lang: activeLang });
+    return res.json(parsed);
+  } catch (error) {
+    if (error?.code === "MISSING_API_KEY") {
       return res.status(500).json({
         error: isProd
           ? "AI recommendation service is not configured"
           : "GEMINI_API_KEY is not configured in backend/.env",
       });
     }
-
-    const prompt = `
-You are an expert crop advisor AI.
-Analyze the following coordinates: latitude ${lat}, longitude ${lon}.
-
-1. Find the exact location (state, district, village if possible).
-2. Get relevant weather details, rainfall, temperature range, and soil type for this location.
-3. Recommend the 5 most efficient and profitable crops for this location based on soil, climate, and profitability.
-
-Only output valid JSON matching this exact structure (no markdown, comments, or extra text):
-{
-  "location": {
-    "coordinates": { "lat": "${lat}", "lon": "${lon}" },
-    "detected_location": "string - name of village/district/state",
-    "weather_summary": "short summary of weather & climate",
-    "soil_summary": "soil type, fertility, and moisture capacity"
-  },
-  "ai_crop_recommendations": {
-    "recommended_crops": [
-      {
-        "name": "Crop Name",
-        "reason": "Why it is suitable here",
-        "estimate time": "duration in days/months",
-        "water requirements": "low/medium/high (mm range)",
-        "explanation": "Detailed description about crop choice and local suitability",
-        "fertilizer requirement": "NPK details",
-        "pesticides requirement": "low/medium/high + key pests",
-        "expected yield range": "per hectare yield range",
-        "sustainability note": "tips to improve soil health, water conservation"
-      }
-    ]
-  }
-}
-    `;
-
-    const result = await generateWithRetry(geminiModel, prompt);
-    let aiResponse = result?.response?.text() || "{}";
-
-    // ✅ Remove ```json and ``` from Gemini output if present
-    aiResponse = aiResponse.replace(/```json|```/g, "").trim();
-    const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      aiResponse = jsonMatch[0];
-    }
-
-    // ✅ Parse to ensure it's valid JSON before sending
-    let parsed;
-    try {
-      parsed = JSON.parse(aiResponse);
-    } catch {
-      console.error("❌ Invalid JSON from Gemini:", aiResponse);
+    if (error?.code === "INVALID_JSON") {
+      console.error("❌ Invalid JSON from Gemini:", error.raw);
       return res.status(500).json({
         error: "Invalid JSON received from AI service",
-        ...(isProd ? {} : { raw: aiResponse }),
+        ...(isProd ? {} : { raw: error.raw }),
       });
     }
-
-    res.json(parsed); // ✅ Send proper JSON response
-
-  } catch (error) {
     console.error("❌ Test Recommendation Error:", error.message);
-    res.status(500).json({
+    return res.status(500).json({
       error: "Failed to generate crop recommendation",
       ...(isProd ? {} : { details: error.message }),
     });

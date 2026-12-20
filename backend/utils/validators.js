@@ -2,6 +2,10 @@ function cleanString(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function normalizeLanguage(lang) {
+  return cleanString(lang).toLowerCase() === "en" ? "en" : "hi";
+}
+
 function isValidPhone(phone) {
   const cleaned = cleanString(phone);
   if (!cleaned || cleaned.length > 25) return false;
@@ -61,6 +65,7 @@ function validateAdvisoryPayload(body = {}) {
       irrigationSource,
       previousCrops,
       inputsUsed,
+      language: normalizeLanguage(body.lang),
     },
   };
 }
@@ -114,11 +119,13 @@ function validateSmsPayload(body = {}) {
       phone,
       location,
       question,
+      language: normalizeLanguage(body.lang),
     },
   };
 }
 
 module.exports = {
+  normalizeLanguage,
   validateAdvisoryPayload,
   validateContactPayload,
   validateSmsPayload,
